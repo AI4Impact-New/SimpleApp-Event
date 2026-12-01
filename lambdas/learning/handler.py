@@ -83,6 +83,8 @@ def handler(event, context):
             return _response(200,webhook.receive(event))
         if path=='/webhooks/razorpay' and method=='POST':
             return _response(200,payments.webhook(event))
+        if path=='/webhooks/payintelli' and method=='POST':
+            return _response(200,payments.payintelli_webhook(event))
         actor = _actor(event)
         marketing_route=(path=="/admin/onboarding" or path.startswith("/admin/onboarding/") or path=="/admin/enquiries" or (len(parts)==3 and parts[:2]==['admin','enquiries']) or path=="/admin/marketing/interests" or (len(parts)>=4 and parts[:2]==["admin","enquiries"] and parts[3]=="assisted"))
         if parts[0]=="admin":
@@ -143,7 +145,7 @@ def handler(event, context):
         elif path=="/billing/orders" and method=="POST": result=billing.create_order(actor,body); status=201
         elif len(parts)>=3 and parts[:2]==['billing','orders']:
             if len(parts)==3 and method=='GET':result=billing.get_order(actor,parts[2])
-            elif len(parts)==4 and parts[3]=='checkout' and method=='POST':result=payments.checkout(actor,parts[2])
+            elif len(parts)==4 and parts[3]=='checkout' and method=='POST':result=payments.checkout(actor,parts[2],provider_name=body.get('provider'))
             elif len(parts)==4 and parts[3]=='verify' and method=='POST':result=payments.verify(actor,parts[2],body)
             elif len(parts)==4 and parts[3]=='reconcile' and method=='POST':result=payments.reconcile(actor,parts[2])
             elif len(parts)==4 and parts[3]=='demo-checkout' and method=='POST':result=billing.finish(actor,parts[2],body)

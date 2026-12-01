@@ -1,22 +1,40 @@
-# Secret values are provisioned by configure_razorpay.py, never Terraform state.
+# Secret values are provisioned via Secrets Manager scripts/CLI, never Terraform state.
 resource "aws_secretsmanager_secret" "razorpay" {
   name                    = "${var.project_name}/razorpay"
+  recovery_window_in_days = 30
+}
+resource "aws_secretsmanager_secret" "payintelli" {
+  name                    = "${var.project_name}/payintelli"
   recovery_window_in_days = 30
 }
 variable "razorpay_enabled" {
   type    = bool
   default = false
 }
+variable "payintelli_enabled" {
+  type    = bool
+  default = false
+}
+variable "payintelli_base_url" {
+  type    = string
+  default = "https://checkout-api-dev.payintelli.com"
+}
 resource "aws_iam_role_policy" "learning_payments" {
   name = "razorpay-secret"
   role = aws_iam_role.learning.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
-    Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.razorpay.arn
+    Effect   = "Allow", Action = ["secretsmanager:GetSecretValue"],
+    Resource = [aws_secretsmanager_secret.razorpay.arn, aws_secretsmanager_secret.payintelli.arn]
   }] })
 }
 resource "aws_apigatewayv2_route" "razorpay_webhook" {
   api_id    = aws_apigatewayv2_api.main.id
   route_key = "POST /webhooks/razorpay"
+  target    = "integrations/${aws_apigatewayv2_integration.learning.id}"
+}
+resource "aws_apigatewayv2_route" "payintelli_webhook" {
+  api_id    = aws_apigatewayv2_api.main.id
+  route_key = "POST /webhooks/payintelli"
   target    = "integrations/${aws_apigatewayv2_integration.learning.id}"
 }
 resource "aws_cloudwatch_event_rule" "payments" {

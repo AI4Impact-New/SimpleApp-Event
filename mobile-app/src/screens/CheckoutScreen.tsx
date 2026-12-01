@@ -26,6 +26,7 @@ import { formatLocalDateTime } from '@/utils/datetime';
 import { formatPaise } from '@/utils/money';
 import { isOrderLinkExpired, orderStatusDisplay } from '@/utils/billing';
 import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from '@/utils/razorpay';
+import { openPayIntelli } from '@/utils/payintelli';
 import { useQueryClient } from '@tanstack/react-query';
 import { downloadAndSharePdf } from '@/utils/sharePdf';
 
@@ -84,14 +85,25 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
     await queryClient.invalidateQueries({ queryKey: ['learning'] });
     await queryClient.invalidateQueries({ queryKey: ['courses'] });
   };
-  const pay = async () => {
+  const pay = async (selectedProvider?: 'razorpay' | 'payintelli') => {
     if (!order || paying) return;
     setPaying(true);
     setPaymentError('');
     try {
       if (Platform.OS !== 'web') { await Linking.openURL(order.checkout_url); return; }
-      const prepared = await api.preparePayment(orderId);
-      if (prepared.checkout) {
+      const prepared = await api.preparePayment(orderId, selectedProvider);
+      if (prepared.payintelli) {
+        const res = await openPayIntelli(prepared.payintelli);
+        if (res.completed) {
+          setPaymentError('');
+          setPaymentFailure(null);
+          clearUrlFailureState();
+        } else if (res.error) {
+          const diag = formatPaymentFailure({ description: res.error });
+          setPaymentFailure(diag);
+          setPaymentError(diag.message);
+        }
+      } else if (prepared.checkout) {
         let failureInfo: PaymentFailureDiagnosis | null = null;
         const result = await openRazorpay({
           ...prepared.checkout,
@@ -207,7 +219,8 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
         demoBusy={finish.isPending}
         paymentFailure={paymentFailure}
         paymentError={paymentError}
-        onPay={() => void pay()}
+        onPay={() => void pay(!order?.available_providers || order.available_providers.includes('razorpay') ? 'razorpay' : 'payintelli')}
+        onPayPayIntelli={order?.available_providers?.includes('payintelli') ? () => void pay('payintelli') : undefined}
         onCheckStatus={() => void refreshPayment().catch(e => notify('Payment status', apiErrorMessage(e, 'Please retry checking payment.')))}
         onDownload={() => void downloadInvoice()}
         onCompleteDemo={() => void runAction('complete_demo')}

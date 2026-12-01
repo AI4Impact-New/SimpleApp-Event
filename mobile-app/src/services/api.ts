@@ -378,8 +378,8 @@ class ApiService {
     return response.data;
   }
 
-  async preparePayment(orderId: string): Promise<DemoOrder> {
-    return (await this.client.post(`/billing/orders/${orderId}/checkout`, {})).data;
+  async preparePayment(orderId: string, provider?: 'razorpay' | 'payintelli'): Promise<DemoOrder> {
+    return (await this.client.post(`/billing/orders/${orderId}/checkout`, provider ? { provider } : {})).data;
   }
   async verifyPayment(orderId: string, result: import('@/utils/razorpay').CheckoutResult): Promise<DemoOrder> {
     return (await this.client.post(`/billing/orders/${orderId}/verify`, result)).data;

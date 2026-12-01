@@ -206,14 +206,14 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
 
         {pending && !order.demo ? (
           <View style={{ gap: 10 }}>
-            {(!order.available_providers || order.available_providers.includes('razorpay')) ? (
+            {(!order.provider_order_id || order.provider === 'razorpay') && (!order.available_providers || order.available_providers.includes('razorpay')) ? (
               <Button label={payLabel} leadingIcon="lock-closed" onPress={props.onPay} busy={props.paying} block />
             ) : null}
-            {props.onPayPayIntelli ? (
+            {(!order.provider_order_id || order.provider === 'payintelli') && props.onPayPayIntelli ? (
               <Button
                 label={props.paying ? 'Opening secure checkout…' : (order.mode === 'test' ? 'Pay with PayIntelli · TEST' : 'Pay with PayIntelli')}
                 leadingIcon="card-outline"
-                variant={order.available_providers?.includes('razorpay') ? 'outline' : undefined}
+                variant={(!order.provider_order_id && order.available_providers?.includes('razorpay')) ? 'outline' : undefined}
                 onPress={props.onPayPayIntelli}
                 disabled={props.paying}
                 block

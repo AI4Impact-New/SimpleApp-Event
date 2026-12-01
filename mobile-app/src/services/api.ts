@@ -364,11 +364,12 @@ class ApiService {
   }
 
   /** Creates or reuses a Programme+ add-on checkout order for an enrolled course. */
-  async createProgrammePlusOrder(courseId: string, requestId: string): Promise<DemoOrder> {
+  async createProgrammePlusOrder(courseId: string, requestId: string, provider?: 'razorpay' | 'payintelli'): Promise<DemoOrder> {
     const response = await this.client.post('/billing/orders', {
       course_id: courseId,
       product_type: 'programme_plus',
       request_id: requestId,
+      ...(provider ? { provider } : {}),
     });
     return response.data;
   }

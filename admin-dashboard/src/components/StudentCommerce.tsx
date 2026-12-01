@@ -149,7 +149,7 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
               </p>
               <div className="flex flex-wrap gap-4">
                 {!order.demo && order.status === "pending" && <>
-                  {(!order.available_providers || order.available_providers.includes("razorpay")) && (
+                  {(!order.provider_order_id || order.provider === "razorpay") && (!order.available_providers || order.available_providers.includes("razorpay")) && (
                     <button disabled={busy} onClick={() => void act(async () => {
                       const prepared = await billing.prepare(order.id, "razorpay");
                       if (prepared.checkout) {
@@ -176,7 +176,7 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                       setOrder(updated);
                     })} className="bg-primary-600 text-white px-4 py-3 rounded-lg disabled:opacity-50">Pay with Razorpay {order.mode === 'test' ? '· TEST' : ''}</button>
                   )}
-                  {(order.available_providers?.includes("payintelli") || process.env.NEXT_PUBLIC_PAYINTELLI_ENABLED === "true") && (
+                  {(!order.provider_order_id || order.provider === "payintelli") && (order.available_providers?.includes("payintelli") || process.env.NEXT_PUBLIC_PAYINTELLI_ENABLED === "true") && (
                     <button disabled={busy} onClick={() => void act(async () => {
                       const prepared = await billing.prepare(order.id, "payintelli");
                       if (prepared.payintelli) {

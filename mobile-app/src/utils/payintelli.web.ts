@@ -73,7 +73,10 @@ async function loadPayIntelliSdk(): Promise<NonNullable<Window['PayIntelliClient
   return window.PayIntelliClientSDK;
 }
 
-export async function openPayIntelli(session: PayIntelliSessionConfig): Promise<PayIntelliCheckoutResult> {
+export async function openPayIntelli(
+  session: PayIntelliSessionConfig,
+  _fallbackCheckoutUrl?: string
+): Promise<PayIntelliCheckoutResult> {
   const GlobalSdk = await loadPayIntelliSdk();
   const sdk = GlobalSdk.isInitialized?.() && GlobalSdk.getInstance
     ? GlobalSdk.getInstance()

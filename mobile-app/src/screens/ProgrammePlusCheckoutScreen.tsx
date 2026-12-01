@@ -124,21 +124,22 @@ export function ProgrammePlusCheckoutScreen({
       const created = await createOrder.mutateAsync({
         courseId: course.id,
         requestId: requestIdRef.current,
+        provider: selectedProvider,
       });
       requestIdRef.current = null;
       setActiveOrder(created);
 
-      if (Platform.OS !== 'web') {
+      if (Platform.OS !== 'web' && selectedProvider !== 'payintelli') {
         await Linking.openURL(created.checkout_url);
         return;
       }
 
-      const prepared = selectedProvider === 'payintelli'
+      const prepared = selectedProvider === 'payintelli' && !created.payintelli
         ? await api.preparePayment(created.id, 'payintelli')
         : created;
 
       if (prepared.payintelli) {
-        const res = await openPayIntelli(prepared.payintelli);
+        const res = await openPayIntelli(prepared.payintelli, prepared.checkout_url || created.checkout_url);
         if (res.completed) {
           setPaymentError('');
           setPaymentFailure(null);
@@ -376,6 +377,7 @@ export function ProgrammePlusCheckoutScreen({
             <Text style={styles.checkText}>I understand Programme+ is an optional add-on and agree to the programme terms.</Text>
           </Pressable>
 
+          {(!order?.provider_order_id || order.provider === 'razorpay') && (
           <Pressable
             onPress={() => void handlePay('razorpay')}
             disabled={!canPay}
@@ -401,8 +403,9 @@ export function ProgrammePlusCheckoutScreen({
                   : `Pay ${displayPrice}`}
             </Text>
           </Pressable>
+          )}
 
-          {(order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? (
+          {(!order?.provider_order_id || order.provider === 'payintelli') && (order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? (
             <Pressable
               onPress={() => void handlePay('payintelli')}
               disabled={!canPay}

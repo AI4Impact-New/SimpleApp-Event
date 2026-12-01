@@ -51,7 +51,7 @@ def resolve_provider(requested=None):
     if requested is not None:
         if not isinstance(requested, str) or requested not in ('razorpay', 'payintelli'):
             raise ApiError(400, 'Invalid payment provider')
-        if requested == 'razorpay' and not razorpay_enabled():
+        if requested == 'razorpay' and not (razorpay_enabled() or enabled()):
             raise ApiError(503, 'Razorpay checkout is not available')
         if requested == 'payintelli' and not payintelli_enabled():
             raise ApiError(503, 'PayIntelli checkout is not available')
@@ -60,6 +60,8 @@ def resolve_provider(requested=None):
         return 'razorpay'
     if payintelli_enabled():
         return 'payintelli'
+    if enabled():
+        return 'razorpay'
     raise ApiError(503, 'Online checkout is not available yet')
 
 
@@ -183,16 +185,23 @@ def is_programme_order(row):
     return str(row.get('course_title', '')).startswith(PROGRAMME_PLUS_PREFIX)
 
 
+def _order_provider(row):
+    order_ref = str((row or {}).get('provider_order_id') or '').strip()
+    pay_ref = str((row or {}).get('provider_payment_id') or '').strip()
+    if order_ref.startswith('order_') or pay_ref.startswith('pay_'):
+        return 'razorpay'
+    if order_ref or pay_ref:
+        return 'payintelli'
+    return None
+
+
 def response(row, provider_name=None):
     is_programme = is_programme_order(row)
-    order_ref = str(row.get('provider_order_id') or '')
-    pay_ref = str(row.get('provider_payment_id') or '')
+    existing = _order_provider(row)
     if provider_name in ('razorpay', 'payintelli'):
         resolved = provider_name
-    elif order_ref.startswith('order_') or pay_ref.startswith('pay_'):
-        resolved = 'razorpay'
-    elif (order_ref or pay_ref) and payintelli_enabled():
-        resolved = 'payintelli'
+    elif existing:
+        resolved = existing
     elif razorpay_enabled():
         resolved = 'razorpay'
     elif payintelli_enabled():
@@ -290,8 +299,13 @@ def create(actor, body, as_admin=False):
                 (str(uuid.uuid4()), rid, buyer['id'], cid, order_title, buyer['name'] or 'Learner', buyer['email'],
                  price['marked_price_paise'], price['discount_bps'], price['discount_paise'], price['total_paise'], config['mode'], actor['id']))
             row = cur.fetchone()
-    # Persist receipt before the external call. A retry can recover an order whose response was lost.
-    return checkout(actor, str(row['id']), as_admin=as_admin, provider_name=selected_provider)
+    # Persist receipt before the external call. If multiple providers are enabled without an explicit
+    # selection, wait until checkout() chooses one rather than locking the pending order prematurely.
+    if body.get('provider') is not None:
+        return checkout(actor, str(row['id']), as_admin=as_admin, provider_name=selected_provider)
+    if len(available_providers()) > 1 and not row.get('provider_order_id'):
+        return response(row)
+    return checkout(actor, str(row['id']), as_admin=as_admin)
 
 
 def get(actor, oid):
@@ -443,7 +457,10 @@ def _payintelli_checkout(row, config):
 def checkout(actor, oid, as_admin=False, provider_name=None):
     row = get(actor, oid)
     if str(row['user_id']) != actor['id'] and not as_admin: raise ApiError(403, 'Only the buyer can pay this order')
-    selected_provider = resolve_provider(provider_name)
+    existing_provider = _order_provider(row)
+    if existing_provider and provider_name is not None and existing_provider != provider_name:
+        raise ApiError(409, f'Order was already initiated with {existing_provider}; create a new order to use {provider_name}')
+    selected_provider = resolve_provider(provider_name or existing_provider)
     config = payintelli_credentials() if selected_provider == 'payintelli' else credentials()
     if config['mode'] == 'test' and not allowed_test_buyer(row['buyer_email'], config): raise ApiError(403, 'This account is not authorized for test checkout')
     if row['mode'] != config['mode']: raise ApiError(409, 'Order belongs to a different payment mode')
@@ -452,13 +469,16 @@ def checkout(actor, oid, as_admin=False, provider_name=None):
         cur.execute('SELECT *,now() AS server_now FROM payment_orders WHERE id=%s FOR UPDATE', (row['id'],))
         locked = cur.fetchone()
         if locked['status'] != 'pending': return response(locked, selected_provider)
+        locked_provider = _order_provider(locked)
+        if locked_provider and locked_provider != selected_provider:
+            raise ApiError(409, f'Order was already initiated with {locked_provider}; create a new order to use {selected_provider}')
         if locked.get('fee_account_id'):
             cur.execute("SELECT a.total_paise+coalesce(sum(e.amount_paise) FILTER (WHERE e.kind='fee_adjustment'),0)-coalesce(sum(e.amount_paise) FILTER (WHERE e.kind<>'fee_adjustment'),0) AS remaining FROM fee_accounts a LEFT JOIN fee_entries e ON e.account_id=a.id WHERE a.id=%s GROUP BY a.id", (locked['fee_account_id'],))
             balance = cur.fetchone()
             if balance and int(locked['total_paise']) > int(balance['remaining']): raise ApiError(409, 'This payment link exceeds the current outstanding balance')
         if locked['expires_at'] <= locked['server_now']: raise ApiError(410, 'Payment link expired; create a new order')
         if selected_provider == 'razorpay':
-            if not locked['provider_order_id'] or not str(locked['provider_order_id']).startswith('order_'):
+            if not locked['provider_order_id']:
                 existing = provider('GET', 'orders?receipt=' + str(locked['id']) + '&count=100').get('items', [])
                 matches = [o for o in existing if o.get('receipt') == str(locked['id'])]
                 order = matches[0] if matches else provider('POST', 'orders', {'amount': int(locked['total_paise']), 'currency': 'INR',
@@ -643,9 +663,9 @@ def reconcile(actor, oid):
     row = get(actor, oid)
     prov_pay = str(row.get('provider_payment_id') or '')
     prov_order = str(row.get('provider_order_id') or '')
-    if prov_pay.startswith('pay_') and razorpay_enabled():
+    if prov_pay.startswith('pay_'):
         apply_payment(provider('GET', 'payments/' + prov_pay))
-    elif prov_order.startswith('order_') and row['status'] == 'pending' and razorpay_enabled():
+    elif prov_order.startswith('order_') and row['status'] == 'pending':
         result = provider('GET', 'orders/' + prov_order + '/payments')
         for payment in result.get('items', []):
             if payment.get('status') in ('captured', 'refunded'): apply_payment(payment)
@@ -655,7 +675,7 @@ def reconcile(actor, oid):
 
 
 def webhook(event):
-    config = _razorpay_credentials()
+    config = credentials()
     secret = config.get('webhook_secret')
     if not secret: raise ApiError(503, 'Payment webhook is not configured')
     raw = event.get('body') or ''
@@ -760,7 +780,7 @@ def worker(event, context):
                         po = cur.fetchone()
                         if po:
                             _reconcile_payintelli_order(po, pid, payintelli_credentials())
-                elif razorpay_enabled():
+                else:
                     apply_payment(provider('GET', 'payments/' + pid))
             except ApiError:
                 cur.execute("UPDATE payment_webhook_events SET attempts=attempts+1,next_attempt_at=now()+interval '2 minutes' * LEAST(60,power(2,LEAST(attempts,6))) WHERE event_id=%s", (row['event_id'],))

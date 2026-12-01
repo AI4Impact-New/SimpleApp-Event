@@ -137,3 +137,19 @@ def test_public_catalog_does_not_require_login(monkeypatch):
     monkeypatch.setattr(billing,'catalog',lambda actor:[])
     response=handler.handler({'rawPath':'/billing/catalog','httpMethod':'GET'},None)
     assert response['statusCode']==200
+
+def test_admin_pricing_list_includes_drafts_but_public_catalog_does_not(monkeypatch):
+    seen=[]
+    def query(sql,*a,**k):
+        seen.append(sql)
+        return [{'id':CID,'title':'Draft course','slug':'draft','status':'draft','marked_price_paise':500000,'discount_bps':1000}]
+    monkeypatch.setattr(billing,'execute_query',query)
+    rows=billing.admin_catalog(ADMIN)
+    assert rows[0]['status']=='draft' and rows[0]['total_paise']==450000
+    assert "status='published'" not in seen[0] and 'archived=false' in seen[0]
+    billing.catalog(None)
+    assert "status=\\'published\\'" in seen[1] or "status='published'" in seen[1]
+
+def test_student_cannot_list_admin_pricing():
+    with pytest.raises(ApiError) as e:billing.admin_catalog(ACTOR)
+    assert e.value.status==403

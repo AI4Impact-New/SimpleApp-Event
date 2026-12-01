@@ -63,9 +63,108 @@ type FormData = Partial<Course> & {
   classes?: CourseClass[];
 };
 
+const CLASS_TYPE_LABEL: Record<ClassType, string> = { recorded: 'Recorded', online: 'Online (Zoom)', in_person: 'In person' };
+const SECTIONS = [
+  { id: 'basics', title: 'Basics' },
+  { id: 'pricing', title: 'Pricing & visibility' },
+  { id: 'facts', title: 'Key facts' },
+  { id: 'curriculum', title: 'Curriculum' },
+  { id: 'schedule', title: 'Schedule' },
+  { id: 'audience', title: 'Audience & outcomes' },
+  { id: 'certificate', title: 'Certificate' },
+];
+
+function Section({ id, title, description, children }: { id: string; title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <section id={id} aria-labelledby={`${id}-heading`} className="scroll-mt-6 rounded-xl border border-gray-200 bg-white shadow-sm">
+      <header className="border-b border-gray-100 px-5 py-4 sm:px-6">
+        <h2 id={`${id}-heading`} className="text-base font-semibold text-gray-900">{title}</h2>
+        {description && <p className="mt-0.5 text-sm text-gray-500">{description}</p>}
+      </header>
+      <div className="space-y-4 px-5 py-5 sm:px-6">{children}</div>
+    </section>
+  );
+}
+
+function SubHeading({ title, hint }: { title: string; hint?: string }) {
+  return (
+    <div className="border-t border-gray-100 pt-4 first:border-t-0 first:pt-0">
+      <h3 className="text-sm font-semibold text-gray-800">{title}</h3>
+      {hint && <p className="text-xs text-gray-500">{hint}</p>}
+    </div>
+  );
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="rounded-lg border border-dashed border-gray-200 px-3 py-2.5 text-sm text-gray-400">{children}</p>;
+}
+
+function AddButton({ onClick, children, small }: { onClick: () => void; children: React.ReactNode; small?: boolean }) {
+  return (
+    <button type="button" onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-lg border border-dashed border-gray-300 font-medium text-primary-700 hover:border-primary-400 hover:bg-primary-50 ${small ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm'}`}>
+      <Plus size={small ? 14 : 16} aria-hidden />{children}
+    </button>
+  );
+}
+
+function RemoveButton({ label, onClick, className = '' }: { label: string; onClick: () => void; className?: string }) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick}
+      className={`shrink-0 rounded-md p-2 text-gray-400 hover:bg-red-50 hover:text-red-600 ${className}`}>
+      <Trash2 size={16} aria-hidden />
+    </button>
+  );
+}
+
+/** A list of same-shaped rows with optional column headings (desktop) and a remove button per row. */
+function Rows<T>({ items, render, onRemove, removeLabel, empty, head, cols = 'sm:grid-cols-2' }: {
+  items: T[]; render: (item: T, index: number) => React.ReactNode; onRemove: (index: number) => void;
+  removeLabel: (item: T, index: number) => string; empty: string; head?: string[]; cols?: string;
+}) {
+  if (!items.length) return <Empty>{empty}</Empty>;
+  return (
+    <div className="space-y-2">
+      {head && (
+        <div className="hidden items-center gap-2 sm:flex" aria-hidden>
+          <div className={`grid min-w-0 flex-1 gap-2 ${cols}`}>{head.map((h) => <span key={h} className="text-xs font-medium text-gray-500">{h}</span>)}</div>
+          <span className="w-8 shrink-0" />
+        </div>
+      )}
+      {items.map((item, i) => (
+        <div key={i} className="flex items-start gap-2">
+          <div className={`grid min-w-0 flex-1 grid-cols-1 gap-2 ${cols}`}>{render(item, i)}</div>
+          <RemoveButton label={removeLabel(item, i)} onClick={() => onRemove(i)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Course list price. Saved through the billing API after the course itself is saved. */
+export type CoursePricing = { marked_price_paise: number; discount_percentage: number };
+
+const paiseToInput = (paise: number) => (paise / 100).toString();
+/** INR text → paise, or null when it is not a non-negative amount with at most two decimals. */
+function inputToPaise(value: string): number | null {
+  const text = value.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
+  const paise = Math.round(Number(text) * 100);
+  return paise <= 1_000_000_000 ? paise : null;
+}
+function validDiscount(value: string): number | null {
+  const text = value.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
+  const n = Number(text);
+  return n <= 100 ? n : null;
+}
+const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
+
 interface CourseFormProps {
   initial?: FormData | null;
-  onSubmit: (data: FormData) => Promise<void>;
+  /** Current price; `null` when it could not be loaded (the section then explains and saves nothing). */
+  initialPricing?: CoursePricing | null;
+  onSubmit: (data: FormData, pricing: CoursePricing | null) => Promise<void>;
   isSubmitting?: boolean;
   submitLabel?: string;
   /** Where Cancel goes (guarded by the unsaved-changes prompt). */
@@ -74,6 +173,8 @@ interface CourseFormProps {
 
 export function CourseForm({
   initial,
+  // New courses start at ₹0.10 (not free), so publishing never makes a course free by accident.
+  initialPricing = { marked_price_paise: 10, discount_percentage: 0 },
   onSubmit,
   isSubmitting = false,
   submitLabel = 'Save',
@@ -108,6 +209,14 @@ export function CourseForm({
   );
   const [classes, setClasses] = useState<CourseClass[]>(initial?.classes?.length ? [...initial.classes] : []);
   const [error, setError] = useState('');
+  const [priceText, setPriceText] = useState(initialPricing ? paiseToInput(initialPricing.marked_price_paise) : '');
+  const [discountText, setDiscountText] = useState(initialPricing ? String(initialPricing.discount_percentage) : '0');
+  const pricePaise = inputToPaise(priceText);
+  const discount = validDiscount(discountText);
+  const pricing: CoursePricing | null =
+    initialPricing && pricePaise !== null && discount !== null ? { marked_price_paise: pricePaise, discount_percentage: discount } : null;
+  // Same half-up rounding as the server.
+  const totalPaise = pricing ? pricing.marked_price_paise - Math.round((pricing.marked_price_paise * pricing.discount_percentage * 100) / 10000) : null;
 
   const addHighlight = () => setHighlights((h) => [...h, { ...emptyHighlight }]);
   const removeHighlight = (i: number) => setHighlights((h) => h.filter((_, idx) => idx !== i));
@@ -209,7 +318,7 @@ export function CourseForm({
   };
 
   // Unsaved-changes tracking: compare what would be saved with what was loaded (normalised the same way).
-  const snapshot = JSON.stringify(buildPayload());
+  const snapshot = JSON.stringify([buildPayload(), initialPricing ? [priceText.trim(), discountText.trim()] : null]);
   const [baseline, setBaseline] = useState(snapshot);
   const dirty = snapshot !== baseline;
   const formRef = useRef<HTMLFormElement>(null);
@@ -274,6 +383,8 @@ export function CourseForm({
     );
     setDeliveryModes((initial?.delivery_modes as ClassType[] | undefined) ?? (initial as any)?.deliveryModes ?? []);
     setClasses(initial?.classes?.length ? [...initial.classes] : []);
+    setPriceText(initialPricing ? paiseToInput(initialPricing.marked_price_paise) : '');
+    setDiscountText(initialPricing ? String(initialPricing.discount_percentage) : '0');
     setError('');
   };
 
@@ -284,418 +395,347 @@ export function CourseForm({
       setError('Title is required.');
       return;
     }
+    if (initialPricing && !pricing) {
+      setError(pricePaise === null ? 'Enter the price in rupees, e.g. 4999 or 4999.50 (0 for a free course).' : 'Discount must be between 0 and 100, with at most two decimals.');
+      return;
+    }
+    // A published course priced at ₹0 can be joined for free; make that a deliberate choice.
+    const wasFreeAndLive = initial?.status === 'published' && initialPricing?.marked_price_paise === 0;
+    if (status === 'published' && totalPaise === 0 && !wasFreeAndLive &&
+        !window.confirm('This course will be published as FREE (₹0): any student can enrol without paying. Continue?')) return;
     const payload = buildPayload();
     try {
-      await onSubmit(payload);
+      await onSubmit(payload, pricing);
       // Saved: clear the dirty state so the parent's redirect is not blocked by the leave warning.
-      setBaseline(JSON.stringify(payload));
+      setBaseline(snapshot);
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'Failed to save.');
     }
   };
 
   const inputCls =
-    'w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500';
-  const labelCls = 'block text-sm font-medium text-gray-700 mb-1.5';
-  const sectionCls = 'rounded-xl border border-gray-200 bg-white p-6 shadow-sm';
+    'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/30';
+  const labelCls = 'block text-sm font-medium text-gray-700 mb-1';
+  const subLabelCls = 'block text-xs font-medium text-gray-500 mb-1';
+  const helpCls = 'mt-1 text-xs text-gray-500';
 
   return (
     <>
-    <form ref={formRef} onSubmit={handleSubmit} className="space-y-8">
-      <section className={sectionCls}>
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Basic info</h2>
-        <div className="space-y-4">
-          <div>
-            <label className={labelCls}>Title *</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className={inputCls}
-              placeholder="Course or program title"
-              required
-            />
-          </div>
-          <div>
-            <label className={labelCls}>Slug (optional)</label>
-            <input
-              type="text"
-              value={slug}
-              onChange={(e) => setSlug(e.target.value)}
-              className={inputCls}
-              placeholder="url-slug"
-            />
-          </div>
-          <div>
-            <label className={labelCls}>Short description</label>
-            <textarea
-              value={shortDescription}
-              onChange={(e) => setShortDescription(e.target.value)}
-              className={inputCls + ' resize-none'}
-              rows={2}
-              placeholder="Tagline or brief summary"
-            />
-            <p className="mt-1 text-xs text-gray-500">Shown on the course card in the student catalogue (up to 3 lines).</p>
-          </div>
-          <div>
-            <label className={labelCls}>Full description</label>
-            <textarea
-              value={fullDescription}
-              onChange={(e) => setFullDescription(e.target.value)}
-              className={inputCls + ' resize-none'}
-              rows={5}
-              placeholder="Full program description"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className={labelCls}>Status</label>
-              <Select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as 'draft' | 'published')}
-                className={inputCls}
-              >
-                <option value="draft">Draft</option>
-                <option value="published">Published</option>
-              </Select>
+    <form ref={formRef} onSubmit={handleSubmit}>
+      <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_200px] xl:gap-8">
+        <div className="space-y-6">
+          <Section id="basics" title="Basics" description="The name and description students see in the catalogue and on the course page.">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label htmlFor="course-title" className={labelCls}>Title <span className="text-red-600">*</span></label>
+                <input id="course-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} placeholder="Course or program title" required />
+              </div>
+              <div>
+                <label htmlFor="course-slug" className={labelCls}>URL slug <span className="font-normal text-gray-400">(optional)</span></label>
+                <input id="course-slug" type="text" value={slug} onChange={(e) => setSlug(e.target.value)} className={inputCls} placeholder="azure-data-engineering" />
+              </div>
             </div>
             <div>
-              <label className={labelCls}>Display order</label>
-              <input
-                type="number"
-                value={displayOrder}
-                onChange={(e) => setDisplayOrder(parseInt(e.target.value, 10) || 0)}
-                className={inputCls}
-                min={0}
-              />
+              <label htmlFor="course-short" className={labelCls}>Short description</label>
+              <textarea id="course-short" value={shortDescription} onChange={(e) => setShortDescription(e.target.value)} className={inputCls + ' resize-none'} rows={2} placeholder="One or two sentences" />
+              <p className={helpCls}>Shown on the catalogue card (up to 3 lines).</p>
             </div>
-          </div>
-          <div>
-            <label className={labelCls}>Delivery modes</label>
-            <div className="flex flex-wrap gap-3 mt-1">
-              {(['recorded', 'online', 'in_person'] as ClassType[]).map((mode) => (
-                <label key={mode} className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={deliveryModes.includes(mode)}
-                    onChange={() => toggleDeliveryMode(mode)}
-                    className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                  />
-                  <span className="text-sm capitalize">{mode.replace('_', ' ')}</span>
-                </label>
+            <div>
+              <label htmlFor="course-full" className={labelCls}>Full description</label>
+              <textarea id="course-full" value={fullDescription} onChange={(e) => setFullDescription(e.target.value)} className={inputCls + ' resize-y'} rows={5} placeholder="What the programme covers, how it runs, what students build" />
+            </div>
+          </Section>
+
+          <Section id="pricing" title="Pricing & visibility" description="What students pay, and whether they can see the course yet.">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <span className={labelCls}>Status</span>
+                <Select aria-label="Course status" value={status} onChange={(e) => setStatus(e.target.value as 'draft' | 'published')} className={inputCls}>
+                  <option value="draft">Draft: hidden from students</option>
+                  <option value="published">Published: visible in the catalogue</option>
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="course-order" className={labelCls}>Catalogue position</label>
+                <input id="course-order" type="number" value={displayOrder} onChange={(e) => setDisplayOrder(parseInt(e.target.value, 10) || 0)} className={inputCls} min={0} />
+                <p className={helpCls}>Lower numbers appear first.</p>
+              </div>
+            </div>
+            {initialPricing ? (
+              <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:items-start">
+                  <div>
+                    <label htmlFor="course-price" className={labelCls}>Price (₹)</label>
+                    <input id="course-price" inputMode="decimal" value={priceText} onChange={(e) => setPriceText(e.target.value)}
+                      className={inputCls + ' bg-white'} placeholder="e.g. 4999" aria-invalid={pricePaise === null} aria-describedby="course-price-help" />
+                    <p id="course-price-help" className={helpCls}>Enter 0 for a free course.</p>
+                  </div>
+                  <div>
+                    <label htmlFor="course-discount" className={labelCls}>Discount (%)</label>
+                    <input id="course-discount" inputMode="decimal" value={discountText} onChange={(e) => setDiscountText(e.target.value)}
+                      className={inputCls + ' bg-white'} placeholder="0" aria-invalid={discount === null} />
+                  </div>
+                  <div>
+                    <span className={labelCls}>Student pays</span>
+                    <p aria-live="polite" className="py-1.5 text-xl font-semibold text-gray-900">
+                      {totalPaise === null ? '—' : totalPaise === 0 ? 'Free' : inr(totalPaise)}
+                      {totalPaise !== null && pricing && pricing.discount_percentage > 0 && pricing.marked_price_paise > 0 && (
+                        <span className="ml-2 text-sm font-normal text-gray-400 line-through">{inr(pricing.marked_price_paise)}</span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                {pricePaise === null && priceText.trim() !== '' && <p className="mt-2 text-sm text-red-700">Use rupees with up to two decimals, e.g. 4999.50.</p>}
+                {discount === null && <p className="mt-2 text-sm text-red-700">Discount must be between 0 and 100.</p>}
+                <p className="mt-3 text-xs text-gray-500">Changing the price affects new orders only; existing orders keep their price.</p>
+              </div>
+            ) : (
+              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                The current price could not be loaded, so it will not be changed here. Reload the page, or use{' '}
+                <Link href="/dashboard/fees" className="underline">Fees &amp; payment links</Link>.
+              </p>
+            )}
+            {initialPricing && status === 'published' && totalPaise === 0 && (
+              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Published at ₹0: any student can enrol for free.</p>
+            )}
+          </Section>
+
+          <Section id="facts" title="Key facts" description="Short facts under the title on the course page. Duration, weekly commitment and projects also show on the catalogue card. Leave blank to hide.">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {CARD_FACTS.map((f) => (
+                <div key={f.key}>
+                  <label htmlFor={`card-${f.key}`} className={labelCls}>
+                    {cardFacts[f.key].label}
+                    {f.card ? <span className="ml-1.5 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary-700">card</span> : null}
+                  </label>
+                  <input id={`card-${f.key}`} type="text" value={cardFacts[f.key].value}
+                    onChange={(e) => setCardFacts((c) => ({ ...c, [f.key]: { ...c[f.key], value: e.target.value } }))}
+                    className={inputCls} placeholder={f.placeholder} maxLength={60} />
+                </div>
               ))}
             </div>
-          </div>
-        </div>
-      </section>
+            <SubHeading title="More facts" hint="Optional extra label / value pairs, e.g. Mentoring: 1:1." />
+            <Rows
+              items={highlights}
+              empty="No extra facts."
+              head={['Label', 'Value']}
+              render={(h, i) => (
+                <>
+                  <input aria-label={`Fact ${i + 1} label`} type="text" value={h.label} onChange={(e) => updateHighlight(i, 'label', e.target.value)} className={inputCls} placeholder="Label, e.g. Mentoring" />
+                  <input aria-label={`Fact ${i + 1} value`} type="text" value={h.value} onChange={(e) => updateHighlight(i, 'value', e.target.value)} className={inputCls} placeholder="Value, e.g. 1:1 weekly" />
+                </>
+              )}
+              onRemove={(i) => removeHighlight(i)}
+              removeLabel={(h, i) => `Remove fact ${h.label || i + 1}`}
+            />
+            <AddButton onClick={addHighlight}>Add fact</AddButton>
+          </Section>
 
-      <section className={sectionCls}>
-        <h2 className="text-lg font-semibold text-gray-900 mb-1">Key facts</h2>
-        <p className="text-sm text-gray-500 mb-4">
-          Shown under the title on the student course page. Duration, Weekly commitment and Projects also appear on the
-          catalogue card. Leave a field blank to hide it.
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {CARD_FACTS.map((f) => (
-            <div key={f.key}>
-              <label htmlFor={`card-${f.key}`} className={labelCls}>
-                {cardFacts[f.key].label}
-                {f.card ? <span className="ml-1.5 text-xs font-normal text-gray-400">· card</span> : null}
-              </label>
-              <input
-                id={`card-${f.key}`}
-                type="text"
-                value={cardFacts[f.key].value}
-                onChange={(e) => setCardFacts((c) => ({ ...c, [f.key]: { ...c[f.key], value: e.target.value } }))}
-                className={inputCls}
-                placeholder={f.placeholder}
-                maxLength={60}
-              />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className={sectionCls}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">Classes / Sessions</h2>
-          <button type="button" onClick={addClass} className="text-sm text-primary-600 hover:text-primary-700 flex items-center gap-1">
-            <Plus size={16} /> Add class
-          </button>
-        </div>
-        <p className="text-sm text-gray-500 mb-4">Add sessions with type: Recorded, Online (Zoom), or In-person. Each can have duration, schedule, and links.</p>
-        <div className="space-y-4">
-          {classes.map((cl, i) => (
-            <div key={i} className="border border-gray-200 rounded-lg p-4 space-y-3 bg-gray-50/50">
-              <div className="flex gap-2 flex-wrap items-center">
-                <input
-                  type="text"
-                  value={cl.title}
-                  onChange={(e) => updateClass(i, 'title', e.target.value)}
-                  className={inputCls + ' flex-1 min-w-[200px]'}
-                  placeholder="Class title"
-                />
-                <Select
-                  value={cl.class_type}
-                  onChange={(e) => updateClass(i, 'class_type', e.target.value as ClassType)}
-                  className={inputCls + ' w-36'}
-                >
-                  <option value="recorded">Recorded</option>
-                  <option value="online">Online</option>
-                  <option value="in_person">In person</option>
-                </Select>
-                <input
-                  type="number"
-                  value={cl.duration_minutes ?? ''}
-                  onChange={(e) => updateClass(i, 'duration_minutes', e.target.value ? parseInt(e.target.value, 10) : undefined)}
-                  className={inputCls + ' w-24'}
-                  placeholder="Min"
-                />
-                <button type="button" onClick={() => removeClass(i)} className="p-2 text-red-600 hover:bg-red-50 rounded">
-                  <Trash2 size={18} />
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-                <input type="datetime-local" value={cl.start_time?.slice(0, 16) ?? ''} onChange={(e) => updateClass(i, 'start_time', e.target.value ? new Date(e.target.value).toISOString() : undefined)} className={inputCls} placeholder="Start" />
-                <input type="datetime-local" value={cl.end_time?.slice(0, 16) ?? ''} onChange={(e) => updateClass(i, 'end_time', e.target.value ? new Date(e.target.value).toISOString() : undefined)} className={inputCls} placeholder="End" />
-                {cl.class_type === 'online' && <input type="url" value={cl.zoom_link ?? ''} onChange={(e) => updateClass(i, 'zoom_link', e.target.value || undefined)} className={inputCls + ' sm:col-span-2'} placeholder="Zoom link" />}
-                {cl.class_type === 'in_person' && <input type="text" value={cl.location ?? ''} onChange={(e) => updateClass(i, 'location', e.target.value || undefined)} className={inputCls + ' sm:col-span-2'} placeholder="Venue / location" />}
-                <input type="text" value={cl.description ?? ''} onChange={(e) => updateClass(i, 'description', e.target.value || undefined)} className={inputCls + ' sm:col-span-2'} placeholder="Description (optional)" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className={sectionCls}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">Other highlights</h2>
-          <button type="button" onClick={addHighlight} className="text-sm text-primary-600 hover:text-primary-700 flex items-center gap-1">
-            <Plus size={16} /> Add
-          </button>
-        </div>
-        <div className="space-y-2">
-          {highlights.map((h, i) => (
-            <div key={i} className="flex gap-2 items-center">
-              <input
-                type="text"
-                value={h.label}
-                onChange={(e) => updateHighlight(i, 'label', e.target.value)}
-                className={inputCls + ' flex-1'}
-                placeholder="Label (e.g. Level)"
-              />
-              <input
-                type="text"
-                value={h.value}
-                onChange={(e) => updateHighlight(i, 'value', e.target.value)}
-                className={inputCls + ' flex-1'}
-                placeholder="Value (e.g. Advanced)"
-              />
-              <button type="button" onClick={() => removeHighlight(i)} className="p-2 text-red-600 hover:bg-red-50 rounded">
-                <Trash2 size={18} />
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className={sectionCls}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">Phases / Modules</h2>
-          <button type="button" onClick={addPhase} className="text-sm text-primary-600 hover:text-primary-700 flex items-center gap-1">
-            <Plus size={16} /> Add phase
-          </button>
-        </div>
-        <div className="space-y-6">
-          {phases.map((phase, pi) => (
-            <div key={pi} className="border border-gray-200 rounded-lg p-4 space-y-3">
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={phase.title}
-                  onChange={(e) => updatePhase(pi, 'title', e.target.value)}
-                  className={inputCls}
-                  placeholder="Phase title"
-                />
-                <input
-                  type="text"
-                  value={phase.subtitle ?? ''}
-                  onChange={(e) => updatePhase(pi, 'subtitle', e.target.value)}
-                  className={inputCls}
-                  placeholder="Subtitle"
-                />
-                <button type="button" onClick={() => removePhase(pi)} className="p-2 text-red-600 hover:bg-red-50 rounded shrink-0">
-                  <Trash2 size={18} />
-                </button>
-              </div>
-              <div className="pl-2">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-gray-600">Items (what you&apos;ll learn / outcomes)</span>
-                  <button type="button" onClick={() => addPhaseItem(pi)} className="text-xs text-primary-600 flex items-center gap-1">
-                    <Plus size={14} /> Add
-                  </button>
-                </div>
-                {(phase.phase_items ?? []).map((item, ii) => (
-                  <div key={ii} className="flex gap-2 mb-2">
-                    <div className="w-48 shrink-0">
-                      <Select
-                        value={item.item_type}
-                        onChange={(e) => updatePhaseItem(pi, ii, 'item_type', e.target.value)}
-                        className={inputCls}
-                      >
-                        <option value="what_you_learn">What you&apos;ll learn</option>
-                        <option value="outcome">Outcome</option>
-                      </Select>
+          <Section id="curriculum" title="Curriculum" description="Modules or phases students move through, with what they will learn and achieve in each.">
+            {phases.length === 0 && <Empty>No modules yet.</Empty>}
+            <ol className="space-y-4">
+              {phases.map((phase, pi) => (
+                <li key={pi} className="rounded-lg border border-gray-200">
+                  <div className="flex items-start gap-3 border-b border-gray-100 bg-gray-50/70 p-3">
+                    <span className="mt-6 hidden h-7 w-7 shrink-0 items-center sm:flex justify-center rounded-md bg-white text-xs font-semibold text-gray-600 ring-1 ring-gray-200">{pi + 1}</span>
+                    <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor={`phase-${pi}-title`} className={subLabelCls}>Module title</label>
+                        <input id={`phase-${pi}-title`} type="text" value={phase.title} onChange={(e) => updatePhase(pi, 'title', e.target.value)} className={inputCls + ' bg-white'} placeholder="e.g. Foundations" />
+                      </div>
+                      <div>
+                        <label htmlFor={`phase-${pi}-subtitle`} className={subLabelCls}>Subtitle</label>
+                        <input id={`phase-${pi}-subtitle`} type="text" value={phase.subtitle ?? ''} onChange={(e) => updatePhase(pi, 'subtitle', e.target.value)} className={inputCls + ' bg-white'} placeholder="e.g. Weeks 1–4" />
+                      </div>
                     </div>
-                    <input
-                      type="text"
-                      value={item.text}
-                      onChange={(e) => updatePhaseItem(pi, ii, 'text', e.target.value)}
-                      className={inputCls + ' flex-1 min-w-0'}
-                      placeholder="Bullet text"
-                    />
-                    <button type="button" onClick={() => removePhaseItem(pi, ii)} className="p-2 text-red-600 hover:bg-red-50 rounded">
-                      <Trash2 size={16} />
-                    </button>
+                    <RemoveButton label={`Remove module ${phase.title || pi + 1}`} onClick={() => removePhase(pi)} className="mt-5" />
                   </div>
-                ))}
+                  <div className="space-y-2 p-3 sm:pl-[3.25rem]">
+                    <Rows
+                      items={phase.phase_items ?? []}
+                      empty="No points yet."
+                      head={['Type', 'Point']}
+                      cols="sm:grid-cols-[12rem_minmax(0,1fr)]"
+                      render={(item, ii) => (
+                        <>
+                          <Select aria-label={`Module ${pi + 1} point ${ii + 1} type`} value={item.item_type} onChange={(e) => updatePhaseItem(pi, ii, 'item_type', e.target.value)} className={inputCls}>
+                            <option value="what_you_learn">What you&apos;ll learn</option>
+                            <option value="outcome">Outcome</option>
+                          </Select>
+                          <input aria-label={`Module ${pi + 1} point ${ii + 1}`} type="text" value={item.text} onChange={(e) => updatePhaseItem(pi, ii, 'text', e.target.value)} className={inputCls} placeholder="e.g. Write analytical SQL" />
+                        </>
+                      )}
+                      onRemove={(ii) => removePhaseItem(pi, ii)}
+                      removeLabel={(item, ii) => `Remove point ${item.text || ii + 1}`}
+                    />
+                    <AddButton onClick={() => addPhaseItem(pi)} small>Add point</AddButton>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <AddButton onClick={addPhase}>Add module</AddButton>
+          </Section>
+
+          <Section id="schedule" title="Schedule" description="How the course is delivered and its planned sessions. Upload recordings in Learning Studio.">
+            <fieldset>
+              <legend className={labelCls}>Delivery modes</legend>
+              <div className="flex flex-wrap gap-2">
+                {(['recorded', 'online', 'in_person'] as ClassType[]).map((mode) => {
+                  const on = deliveryModes.includes(mode);
+                  return (
+                    <label key={mode} className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition ${on ? 'border-primary-300 bg-primary-50 text-primary-800' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}>
+                      <input type="checkbox" checked={on} onChange={() => toggleDeliveryMode(mode)} className="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+                      {CLASS_TYPE_LABEL[mode]}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <SubHeading title="Sessions" />
+            {classes.length === 0 && <Empty>No sessions yet.</Empty>}
+            <ol className="space-y-3">
+              {classes.map((cl, i) => (
+                <li key={i} className="rounded-lg border border-gray-200 p-3">
+                  <div className="flex items-start gap-3">
+                    <span className="mt-6 hidden h-7 w-7 shrink-0 items-center sm:flex justify-center rounded-md bg-gray-100 text-xs font-semibold text-gray-600">{i + 1}</span>
+                    <div className="min-w-0 flex-1 space-y-3">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_7rem]">
+                        <div>
+                          <label htmlFor={`class-${i}-title`} className={subLabelCls}>Session title</label>
+                          <input id={`class-${i}-title`} type="text" value={cl.title} onChange={(e) => updateClass(i, 'title', e.target.value)} className={inputCls} placeholder="e.g. Orientation" />
+                        </div>
+                        <div>
+                          <span className={subLabelCls}>Type</span>
+                          <Select aria-label={`Session ${i + 1} type`} value={cl.class_type} onChange={(e) => updateClass(i, 'class_type', e.target.value as ClassType)} className={inputCls}>
+                            <option value="recorded">Recorded</option>
+                            <option value="online">Online</option>
+                            <option value="in_person">In person</option>
+                          </Select>
+                        </div>
+                        <div>
+                          <label htmlFor={`class-${i}-mins`} className={subLabelCls}>Length (min)</label>
+                          <input id={`class-${i}-mins`} type="number" min={0} value={cl.duration_minutes ?? ''} onChange={(e) => updateClass(i, 'duration_minutes', e.target.value ? parseInt(e.target.value, 10) : undefined)} className={inputCls} placeholder="60" />
+                        </div>
+                      </div>
+                      {cl.class_type !== 'recorded' && (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor={`class-${i}-start`} className={subLabelCls}>Starts</label>
+                            <input id={`class-${i}-start`} type="datetime-local" value={cl.start_time?.slice(0, 16) ?? ''} onChange={(e) => updateClass(i, 'start_time', e.target.value ? new Date(e.target.value).toISOString() : undefined)} className={inputCls} />
+                          </div>
+                          <div>
+                            <label htmlFor={`class-${i}-end`} className={subLabelCls}>Ends</label>
+                            <input id={`class-${i}-end`} type="datetime-local" value={cl.end_time?.slice(0, 16) ?? ''} onChange={(e) => updateClass(i, 'end_time', e.target.value ? new Date(e.target.value).toISOString() : undefined)} className={inputCls} />
+                          </div>
+                          {cl.class_type === 'online' && (
+                            <div className="sm:col-span-2">
+                              <label htmlFor={`class-${i}-zoom`} className={subLabelCls}>Zoom link</label>
+                              <input id={`class-${i}-zoom`} type="url" value={cl.zoom_link ?? ''} onChange={(e) => updateClass(i, 'zoom_link', e.target.value || undefined)} className={inputCls} placeholder="https://zoom.us/j/…" />
+                            </div>
+                          )}
+                          {cl.class_type === 'in_person' && (
+                            <div className="sm:col-span-2">
+                              <label htmlFor={`class-${i}-venue`} className={subLabelCls}>Venue</label>
+                              <input id={`class-${i}-venue`} type="text" value={cl.location ?? ''} onChange={(e) => updateClass(i, 'location', e.target.value || undefined)} className={inputCls} placeholder="Address or room" />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div>
+                        <label htmlFor={`class-${i}-desc`} className={subLabelCls}>Description <span className="font-normal text-gray-400">(optional)</span></label>
+                        <input id={`class-${i}-desc`} type="text" value={cl.description ?? ''} onChange={(e) => updateClass(i, 'description', e.target.value || undefined)} className={inputCls} />
+                      </div>
+                    </div>
+                    <RemoveButton label={`Remove session ${cl.title || i + 1}`} onClick={() => removeClass(i)} className="mt-5" />
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <AddButton onClick={addClass}>Add session</AddButton>
+          </Section>
+
+          <Section id="audience" title="Audience & outcomes" description="Who the course is for, why to join, and where it leads.">
+            <SubHeading title="Who should attend" />
+            <Rows
+              items={audience}
+              empty="No audience groups yet."
+              head={['Group', 'Description']}
+              render={(a, i) => (
+                <>
+                  <input aria-label={`Audience ${i + 1} group`} type="text" value={a.title} onChange={(e) => updateAudience(i, 'title', e.target.value)} className={inputCls} placeholder="e.g. Data analysts" />
+                  <input aria-label={`Audience ${i + 1} description`} type="text" value={a.description ?? ''} onChange={(e) => updateAudience(i, 'description', e.target.value)} className={inputCls} placeholder="e.g. Moving into engineering roles" />
+                </>
+              )}
+              onRemove={(i) => removeAudience(i)}
+              removeLabel={(a, i) => `Remove audience ${a.title || i + 1}`}
+            />
+            <AddButton onClick={addAudience}>Add audience group</AddButton>
+
+            <SubHeading title="Benefits" />
+            <Rows
+              items={benefits}
+              empty="No benefits yet."
+              head={['Benefit', 'Description']}
+              render={(b, i) => (
+                <>
+                  <input aria-label={`Benefit ${i + 1} title`} type="text" value={b.title} onChange={(e) => updateBenefit(i, 'title', e.target.value)} className={inputCls} placeholder="e.g. Live mentoring" />
+                  <input aria-label={`Benefit ${i + 1} description`} type="text" value={b.description ?? ''} onChange={(e) => updateBenefit(i, 'description', e.target.value)} className={inputCls} placeholder="e.g. Weekly 1:1 calls" />
+                </>
+              )}
+              onRemove={(i) => removeBenefit(i)}
+              removeLabel={(b, i) => `Remove benefit ${b.title || i + 1}`}
+            />
+            <AddButton onClick={addBenefit}>Add benefit</AddButton>
+
+            <SubHeading title="Career outcomes" />
+            <Rows
+              items={careerOutcomes}
+              empty="No career outcomes yet."
+              cols="grid-cols-1"
+              render={(c, i) => (
+                <input aria-label={`Career outcome ${i + 1}`} type="text" value={c.text} onChange={(e) => updateCareerOutcome(i, e.target.value)} className={inputCls} placeholder="e.g. Data Engineer" />
+              )}
+              onRemove={(i) => removeCareerOutcome(i)}
+              removeLabel={(c, i) => `Remove career outcome ${c.text || i + 1}`}
+            />
+            <AddButton onClick={addCareerOutcome}>Add career outcome</AddButton>
+          </Section>
+
+          <Section id="certificate" title="Certificate" description="Shown on the course page. Leave blank if the course has no certificate.">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="cert-title" className={labelCls}>Certificate title</label>
+                <input id="cert-title" type="text" value={certificate?.title ?? ''} onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), title: e.target.value }))} className={inputCls} placeholder="e.g. Certificate of completion" />
+              </div>
+              <div>
+                <label htmlFor="cert-provider" className={labelCls}>Issued by</label>
+                <input id="cert-provider" type="text" value={certificate?.provider ?? ''} onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), provider: e.target.value }))} className={inputCls} placeholder="e.g. AI4Impact" />
               </div>
             </div>
-          ))}
-        </div>
-      </section>
-
-      <section className={sectionCls}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">Benefits</h2>
-          <button type="button" onClick={addBenefit} className="text-sm text-primary-600 hover:text-primary-700 flex items-center gap-1">
-            <Plus size={16} /> Add
-          </button>
-        </div>
-        <div className="space-y-3">
-          {benefits.map((b, i) => (
-            <div key={i} className="flex gap-2 items-start">
-              <input
-                type="text"
-                value={b.title}
-                onChange={(e) => updateBenefit(i, 'title', e.target.value)}
-                className={inputCls + ' flex-1'}
-                placeholder="Title"
-              />
-              <input
-                type="text"
-                value={b.description ?? ''}
-                onChange={(e) => updateBenefit(i, 'description', e.target.value)}
-                className={inputCls + ' flex-1'}
-                placeholder="Description"
-              />
-              <button type="button" onClick={() => removeBenefit(i)} className="p-2 text-red-600 hover:bg-red-50 rounded mt-1">
-                <Trash2 size={18} />
-              </button>
+            <div>
+              <label htmlFor="cert-desc" className={labelCls}>Description</label>
+              <textarea id="cert-desc" value={certificate?.description ?? ''} onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), description: e.target.value }))} className={inputCls + ' resize-none'} rows={2} />
             </div>
-          ))}
-        </div>
-      </section>
-
-      <section className={sectionCls}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">Audience (who should attend)</h2>
-          <button type="button" onClick={addAudience} className="text-sm text-primary-600 hover:text-primary-700 flex items-center gap-1">
-            <Plus size={16} /> Add
-          </button>
-        </div>
-        <div className="space-y-3">
-          {audience.map((a, i) => (
-            <div key={i} className="flex gap-2 items-start">
-              <input
-                type="text"
-                value={a.title}
-                onChange={(e) => updateAudience(i, 'title', e.target.value)}
-                className={inputCls + ' flex-1'}
-                placeholder="Title"
-              />
-              <input
-                type="text"
-                value={a.description ?? ''}
-                onChange={(e) => updateAudience(i, 'description', e.target.value)}
-                className={inputCls + ' flex-1'}
-                placeholder="Description"
-              />
-              <button type="button" onClick={() => removeAudience(i)} className="p-2 text-red-600 hover:bg-red-50 rounded mt-1">
-                <Trash2 size={18} />
-              </button>
+            <div>
+              <label htmlFor="cert-image" className={labelCls}>Image URL</label>
+              <input id="cert-image" type="url" value={certificate?.image_url ?? ''} onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), image_url: e.target.value }))} className={inputCls} placeholder="https://…" />
             </div>
-          ))}
+          </Section>
         </div>
-      </section>
 
-      <section className={sectionCls}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">Career outcomes</h2>
-          <button type="button" onClick={addCareerOutcome} className="text-sm text-primary-600 hover:text-primary-700 flex items-center gap-1">
-            <Plus size={16} /> Add
-          </button>
-        </div>
-        <div className="space-y-2">
-          {careerOutcomes.map((c, i) => (
-            <div key={i} className="flex gap-2">
-              <input
-                type="text"
-                value={c.text}
-                onChange={(e) => updateCareerOutcome(i, e.target.value)}
-                className={inputCls}
-                placeholder="Outcome text"
-              />
-              <button type="button" onClick={() => removeCareerOutcome(i)} className="p-2 text-red-600 hover:bg-red-50 rounded">
-                <Trash2 size={18} />
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className={sectionCls}>
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Certificate</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className={labelCls}>Title</label>
-            <input
-              type="text"
-              value={certificate?.title ?? ''}
-              onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), title: e.target.value }))}
-              className={inputCls}
-            />
+        <nav aria-label="Form sections" className="hidden xl:block">
+          <div className="sticky top-6">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-400">On this page</p>
+            <ul className="space-y-0.5 border-l border-gray-200">
+              {SECTIONS.map((s) => (
+                <li key={s.id}>
+                  <a href={`#${s.id}`} className="-ml-px block border-l-2 border-transparent py-1.5 pl-3 text-sm text-gray-600 hover:border-gray-400 hover:text-gray-900">{s.title}</a>
+                </li>
+              ))}
+            </ul>
           </div>
-          <div>
-            <label className={labelCls}>Provider</label>
-            <input
-              type="text"
-              value={certificate?.provider ?? ''}
-              onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), provider: e.target.value }))}
-              className={inputCls}
-            />
-          </div>
-        </div>
-        <div className="mt-4">
-          <label className={labelCls}>Description</label>
-          <textarea
-            value={certificate?.description ?? ''}
-            onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), description: e.target.value }))}
-            className={inputCls + ' resize-none'}
-            rows={2}
-          />
-        </div>
-        <div className="mt-4">
-          <label className={labelCls}>Image URL</label>
-          <input
-            type="text"
-            value={certificate?.image_url ?? ''}
-            onChange={(e) => setCertificate((c) => ({ ...(c ?? {}), image_url: e.target.value }))}
-            className={inputCls}
-            placeholder="https://..."
-          />
-        </div>
-      </section>
+        </nav>
+      </div>
 
       {/* Sticky save bar: always reachable, shows unsaved state. */}
       <div className="sticky bottom-0 z-20 -mx-4 border-t border-gray-200 bg-white/95 px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.04)] backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">

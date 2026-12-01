@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { AppNavigator } from '@/navigation/AppNavigator';
+import { PaymentWebViewHost } from '@/components/PaymentWebViewHost';
 import { setupWebDocument } from '@/utils/webDocument';
 import { shouldRetry } from '@/services/apiErrors';
 
@@ -56,6 +57,7 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <StatusBar style="dark" />
         <AppNavigator />
+        <PaymentWebViewHost />
       </QueryClientProvider>
     </SafeAreaProvider>
   );

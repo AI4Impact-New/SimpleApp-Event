@@ -10,7 +10,6 @@ import {
   RefreshControl,
   Alert,
   Platform,
-  Linking,
 } from 'react-native';
 import { SafeAreaView } from '@/components/SafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
@@ -90,10 +89,6 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
     setPaying(true);
     setPaymentError('');
     try {
-      if (Platform.OS !== 'web' && selectedProvider !== 'payintelli') {
-        await Linking.openURL(order.checkout_url);
-        return;
-      }
       const prepared = await api.preparePayment(orderId, selectedProvider);
       if (prepared.payintelli) {
         const res = await openPayIntelli(prepared.payintelli, prepared.checkout_url || order.checkout_url);

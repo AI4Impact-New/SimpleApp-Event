@@ -1,6 +1,6 @@
 // Programme+ registration checkout connected to Razorpay add-on orders.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, ScrollView, Pressable, StyleSheet, Platform, Linking, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Platform, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { SafeAreaView } from '@/components/SafeAreaView';
@@ -128,11 +128,6 @@ export function ProgrammePlusCheckoutScreen({
       });
       requestIdRef.current = null;
       setActiveOrder(created);
-
-      if (Platform.OS !== 'web' && selectedProvider !== 'payintelli') {
-        await Linking.openURL(created.checkout_url);
-        return;
-      }
 
       const prepared = selectedProvider === 'payintelli' && !created.payintelli
         ? await api.preparePayment(created.id, 'payintelli')

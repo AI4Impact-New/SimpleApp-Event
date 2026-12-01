@@ -217,8 +217,8 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
         demoBusy={finish.isPending}
         paymentFailure={paymentFailure}
         paymentError={paymentError}
-        onPay={() => void pay(!order?.available_providers || order.available_providers.includes('razorpay') ? 'razorpay' : 'payintelli')}
-        onPayPayIntelli={order?.available_providers?.includes('payintelli') ? () => void pay('payintelli') : undefined}
+        onPay={() => void pay('razorpay')}
+        onPayPayIntelli={(order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? () => void pay('payintelli') : undefined}
         onCheckStatus={() => void refreshPayment().catch(e => notify('Payment status', apiErrorMessage(e, 'Please retry checking payment.')))}
         onDownload={() => void downloadInvoice()}
         onCompleteDemo={() => void runAction('complete_demo')}
@@ -369,15 +369,22 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
           </>
         ) : null}
 
-        {!order.demo && pending && canPayWithProvider(order, 'razorpay') ? (
-          <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} disabled={paying} onPress={() => void pay('razorpay')}>
-            <Text style={styles.primaryText}>{paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely · TEST' : 'Pay securely'}</Text>
+        {!order.demo && pending && canPayWithProvider(order, 'payintelli') ? (
+          <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} disabled={paying} onPress={() => void pay('payintelli')}>
+            <Text style={styles.primaryText}>
+              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via PayIntelli · TEST' : 'Pay securely via PayIntelli'}
+            </Text>
           </TouchableOpacity>
         ) : null}
-        {!order.demo && pending && canPayWithProvider(order, 'payintelli') ? (
-          <TouchableOpacity accessibilityRole="button" style={order.available_providers?.includes('razorpay') ? styles.secondaryBtn : styles.primaryBtn} disabled={paying} onPress={() => void pay('payintelli')}>
-            <Text style={order.available_providers?.includes('razorpay') ? styles.secondaryText : styles.primaryText}>
-              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay with PayIntelli · TEST' : 'Pay with PayIntelli'}
+        {!order.demo && pending && canPayWithProvider(order, 'razorpay') ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={canPayWithProvider(order, 'payintelli') ? styles.secondaryBtn : styles.primaryBtn}
+            disabled={paying}
+            onPress={() => void pay('razorpay')}
+          >
+            <Text style={canPayWithProvider(order, 'payintelli') ? styles.secondaryText : styles.primaryText}>
+              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via Razorpay · TEST' : 'Pay securely via Razorpay'}
             </Text>
           </TouchableOpacity>
         ) : null}

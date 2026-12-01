@@ -372,6 +372,34 @@ export function ProgrammePlusCheckoutScreen({
             <Text style={styles.checkText}>I understand Programme+ is an optional add-on and agree to the programme terms.</Text>
           </Pressable>
 
+          {canPayWithProvider(order, 'payintelli') ? (
+            <Pressable
+              onPress={() => void handlePay('payintelli')}
+              disabled={!canPay}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canPay, busy: paying }}
+              style={(s: PressState) => [
+                styles.payBtn,
+                canPay && styles.payBtnActive,
+                canPay && (s.hovered || s.pressed) && styles.payBtnHover,
+                fitButton,
+              ]}
+            >
+              {paying ? (
+                <ActivityIndicator size="small" color={colors.white} />
+              ) : (
+                <Ionicons name="card-outline" size={16} color={canPay ? colors.white : palette.slate500} />
+              )}
+              <Text style={[styles.payText, canPay && styles.payTextActive]}>
+                {paying
+                  ? 'Opening secure checkout…'
+                  : order?.mode === 'test'
+                    ? 'Pay securely via PayIntelli · TEST'
+                    : 'Pay securely via PayIntelli'}
+              </Text>
+            </Pressable>
+          ) : null}
+
           {canPayWithProvider(order, 'razorpay') && (
           <Pressable
             onPress={() => void handlePay('razorpay')}
@@ -379,41 +407,30 @@ export function ProgrammePlusCheckoutScreen({
             accessibilityRole="button"
             accessibilityState={{ disabled: !canPay, busy: paying }}
             style={(s: PressState) => [
-              styles.payBtn,
-              canPay && styles.payBtnActive,
-              canPay && (s.hovered || s.pressed) && styles.payBtnHover,
+              canPayWithProvider(order, 'payintelli')
+                ? styles.secondaryBtn
+                : [
+                    styles.payBtn,
+                    canPay && styles.payBtnActive,
+                    canPay && (s.hovered || s.pressed) && styles.payBtnHover,
+                  ],
               fitButton,
             ]}
           >
             {paying ? (
-              <ActivityIndicator size="small" color={colors.white} />
+              <ActivityIndicator size="small" color={canPayWithProvider(order, 'payintelli') ? palette.teal700 : colors.white} />
             ) : (
-              <Ionicons name="lock-closed" size={16} color={canPay ? colors.white : palette.slate500} />
+              <Ionicons name="lock-closed" size={16} color={canPayWithProvider(order, 'payintelli') ? (canPay ? palette.teal700 : palette.slate400) : (canPay ? colors.white : palette.slate500)} />
             )}
-            <Text style={[styles.payText, canPay && styles.payTextActive]}>
+            <Text style={canPayWithProvider(order, 'payintelli') ? [styles.secondaryBtnText, !canPay && { color: palette.slate400 }] : [styles.payText, canPay && styles.payTextActive]}>
               {paying
                 ? 'Opening secure checkout…'
                 : order?.mode === 'test'
-                  ? `Pay ${displayPrice} · TEST`
-                  : `Pay ${displayPrice}`}
+                  ? 'Pay securely via Razorpay · TEST'
+                  : 'Pay securely via Razorpay'}
             </Text>
           </Pressable>
           )}
-
-          {(!lockedOrderProvider(order) || lockedOrderProvider(order) === 'payintelli') && (order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? (
-            <Pressable
-              onPress={() => void handlePay('payintelli')}
-              disabled={!canPay}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canPay, busy: paying }}
-              style={[styles.secondaryBtn, fitButton]}
-            >
-              <Ionicons name="card-outline" size={16} color={canPay ? palette.teal700 : palette.slate400} />
-              <Text style={[styles.secondaryBtnText, !canPay && { color: palette.slate400 }]}>
-                {order?.mode === 'test' ? `Pay with PayIntelli (${displayPrice}) · TEST` : `Pay with PayIntelli (${displayPrice})`}
-              </Text>
-            </Pressable>
-          ) : null}
 
           {order && order.status === 'pending' ? (
             <Pressable

@@ -73,6 +73,32 @@ export interface LearningHome {
   completion: Completion;
 }
 
+// Imported course outline (GET /learning/courses/{id}/content). A lecture with an id is a
+// recorded class (same id as LearningClass); id null is a resource-only lesson.
+export interface CourseResource {
+  id: string;
+  filename: string;
+  size_bytes: number;
+}
+
+export interface CourseContentLecture {
+  id: string | null;
+  lesson_id?: string;
+  title: string;
+  resources: CourseResource[];
+}
+
+export interface CourseContentModule {
+  id?: string;
+  title: string;
+  resources: CourseResource[];
+  lectures: CourseContentLecture[];
+}
+
+export interface CourseContent {
+  modules: CourseContentModule[];
+}
+
 export interface CourseProgress {
   classes: LearningClass[];
   completion: Completion;

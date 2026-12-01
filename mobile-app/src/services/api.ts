@@ -11,6 +11,7 @@ import type {
   Completion,
   CourseProgress,
   LearningHome,
+  CourseContent,
   LectureProgress,
   MyCertificate,
   MyLearningCourse,
@@ -250,6 +251,17 @@ class ApiService {
 
   async getLearningHome(courseId: string): Promise<LearningHome> {
     const response = await this.client.get(`/learning/courses/${courseId}`);
+    return response.data;
+  }
+
+  async getCourseContent(courseId: string): Promise<CourseContent> {
+    const response = await this.client.get(`/learning/courses/${courseId}/content`);
+    return { modules: Array.isArray(response.data?.modules) ? response.data.modules : [] };
+  }
+
+  /** Fresh 5-minute private download link; request it on each tap, never cache it. */
+  async getCourseResourceLink(courseId: string, resourceId: string): Promise<{ url: string; filename: string }> {
+    const response = await this.client.get(`/learning/courses/${courseId}/content/${resourceId}`);
     return response.data;
   }
 

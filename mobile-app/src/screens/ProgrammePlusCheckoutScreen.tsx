@@ -15,6 +15,7 @@ import type { DemoOrder } from '@/types/billing';
 import { isOrderLinkExpired } from '@/utils/billing';
 import { formatPaise } from '@/utils/money';
 import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from '@/utils/razorpay';
+import { openPayIntelli } from '@/utils/payintelli';
 import { downloadAndSharePdf } from '@/utils/sharePdf';
 import { uuidv4 } from '@/utils/uuid';
 import { colors, fonts, palette } from '@/theme/colors';
@@ -114,7 +115,7 @@ export function ProgrammePlusCheckoutScreen({
     return updated;
   };
 
-  const handlePay = async () => {
+  const handlePay = async (selectedProvider?: 'razorpay' | 'payintelli') => {
     if (!agreed || !course || paying || isPaid) return;
     setPaying(true);
     setPaymentError('');
@@ -123,19 +124,35 @@ export function ProgrammePlusCheckoutScreen({
       const created = await createOrder.mutateAsync({
         courseId: course.id,
         requestId: requestIdRef.current,
+        provider: selectedProvider,
       });
       requestIdRef.current = null;
       setActiveOrder(created);
 
-      if (Platform.OS !== 'web') {
+      if (Platform.OS !== 'web' && selectedProvider !== 'payintelli') {
         await Linking.openURL(created.checkout_url);
         return;
       }
 
-      if (created.checkout) {
+      const prepared = selectedProvider === 'payintelli' && !created.payintelli
+        ? await api.preparePayment(created.id, 'payintelli')
+        : created;
+
+      if (prepared.payintelli) {
+        const res = await openPayIntelli(prepared.payintelli, prepared.checkout_url || created.checkout_url);
+        if (res.completed) {
+          setPaymentError('');
+          setPaymentFailure(null);
+          clearUrlFailureState();
+        } else if (res.error) {
+          const diag = formatPaymentFailure({ description: res.error });
+          setPaymentFailure(diag);
+          setPaymentError(diag.message);
+        }
+      } else if (prepared.checkout) {
         let failureInfo: PaymentFailureDiagnosis | null = null;
         const result = await openRazorpay({
-          ...created.checkout,
+          ...prepared.checkout,
           onFailure: (failure) => {
             failureInfo = formatPaymentFailure(failure);
           },
@@ -360,8 +377,9 @@ export function ProgrammePlusCheckoutScreen({
             <Text style={styles.checkText}>I understand Programme+ is an optional add-on and agree to the programme terms.</Text>
           </Pressable>
 
+          {(!order?.provider_order_id || order.provider === 'razorpay') && (
           <Pressable
-            onPress={() => void handlePay()}
+            onPress={() => void handlePay('razorpay')}
             disabled={!canPay}
             accessibilityRole="button"
             accessibilityState={{ disabled: !canPay, busy: paying }}
@@ -385,6 +403,22 @@ export function ProgrammePlusCheckoutScreen({
                   : `Pay ${displayPrice}`}
             </Text>
           </Pressable>
+          )}
+
+          {(!order?.provider_order_id || order.provider === 'payintelli') && (order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? (
+            <Pressable
+              onPress={() => void handlePay('payintelli')}
+              disabled={!canPay}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canPay, busy: paying }}
+              style={[styles.secondaryBtn, fitButton]}
+            >
+              <Ionicons name="card-outline" size={16} color={canPay ? palette.teal700 : palette.slate400} />
+              <Text style={[styles.secondaryBtnText, !canPay && { color: palette.slate400 }]}>
+                {order?.mode === 'test' ? `Pay with PayIntelli (${displayPrice}) · TEST` : `Pay with PayIntelli (${displayPrice})`}
+              </Text>
+            </Pressable>
+          ) : null}
 
           {order && order.status === 'pending' ? (
             <Pressable

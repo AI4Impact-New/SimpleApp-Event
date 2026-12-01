@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from "@/utils/razorpay";
+import { openPayIntelli } from "@/utils/payintelli";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { billing, money, Price, Order } from "@/services/billing";
@@ -148,31 +149,55 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
               </p>
               <div className="flex flex-wrap gap-4">
                 {!order.demo && order.status === "pending" && <>
-                  <button disabled={busy} onClick={() => void act(async () => {
-                    const prepared = await billing.prepare(order.id);
-                    if (prepared.checkout) {
-                      let failureInfo: PaymentFailureDiagnosis | null = null;
-                      const result = await openRazorpay({
-                        ...prepared.checkout,
-                        onFailure: (f) => { failureInfo = formatPaymentFailure(f); },
-                      });
-                      const failedInfo = failureInfo as PaymentFailureDiagnosis | null;
-                      if (result) {
-                        await billing.verify(order.id, result);
+                  {(!order.provider_order_id || order.provider === "razorpay") && (!order.available_providers || order.available_providers.includes("razorpay")) && (
+                    <button disabled={busy} onClick={() => void act(async () => {
+                      const prepared = await billing.prepare(order.id, "razorpay");
+                      if (prepared.checkout) {
+                        let failureInfo: PaymentFailureDiagnosis | null = null;
+                        const result = await openRazorpay({
+                          ...prepared.checkout,
+                          onFailure: (f) => { failureInfo = formatPaymentFailure(f); },
+                        });
+                        const failedInfo = failureInfo as PaymentFailureDiagnosis | null;
+                        if (result) {
+                          await billing.verify(order.id, result);
+                          setFailureDiagnosis(null);
+                          setError("");
+                        } else if (failedInfo) {
+                          setFailureDiagnosis(failedInfo);
+                          setError(failedInfo.message);
+                        }
+                      }
+                      const updated = await billing.reconcile(order.id);
+                      if (updated.status === "paid") {
                         setFailureDiagnosis(null);
                         setError("");
-                      } else if (failedInfo) {
-                        setFailureDiagnosis(failedInfo);
-                        setError(failedInfo.message);
                       }
-                    }
-                    const updated = await billing.reconcile(order.id);
-                    if (updated.status === "paid") {
-                      setFailureDiagnosis(null);
-                      setError("");
-                    }
-                    setOrder(updated);
-                  })} className="bg-primary-600 text-white px-4 py-3 rounded-lg disabled:opacity-50">Pay with Razorpay {order.mode === 'test' ? '· TEST' : ''}</button>
+                      setOrder(updated);
+                    })} className="bg-primary-600 text-white px-4 py-3 rounded-lg disabled:opacity-50">Pay with Razorpay {order.mode === 'test' ? '· TEST' : ''}</button>
+                  )}
+                  {(!order.provider_order_id || order.provider === "payintelli") && (order.available_providers?.includes("payintelli") || process.env.NEXT_PUBLIC_PAYINTELLI_ENABLED === "true") && (
+                    <button disabled={busy} onClick={() => void act(async () => {
+                      const prepared = await billing.prepare(order.id, "payintelli");
+                      if (prepared.payintelli) {
+                        const res = await openPayIntelli(prepared.payintelli);
+                        if (res.completed) {
+                          setFailureDiagnosis(null);
+                          setError("");
+                        } else if (res.error) {
+                          const diag = formatPaymentFailure({ description: res.error });
+                          setFailureDiagnosis(diag);
+                          setError(diag.message);
+                        }
+                      }
+                      const updated = await billing.reconcile(order.id);
+                      if (updated.status === "paid") {
+                        setFailureDiagnosis(null);
+                        setError("");
+                      }
+                      setOrder(updated);
+                    })} className="border border-primary-600 text-primary-700 bg-white px-4 py-3 rounded-lg disabled:opacity-50">Pay with PayIntelli {order.mode === 'test' ? '· TEST' : ''}</button>
+                  )}
                   <button disabled={busy} onClick={() => void act(async () => {
                     const updated = await billing.reconcile(order.id);
                     if (updated.status === "paid") {

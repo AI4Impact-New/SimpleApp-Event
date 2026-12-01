@@ -39,6 +39,7 @@ export interface WebCheckoutProps {
   paymentFailure: PaymentFailureDiagnosis | null;
   paymentError: string;
   onPay: () => void;
+  onPayPayIntelli?: () => void;
   onCheckStatus: () => void;
   onDownload: () => void;
   onCompleteDemo: () => void;
@@ -204,7 +205,21 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
         <Text style={styles.footnote}>{order.demo ? 'No tax is calculated on demo orders.' : 'Displayed total is the amount payable. Receipt is not a GST tax invoice.'}</Text>
 
         {pending && !order.demo ? (
-          <Button label={payLabel} leadingIcon="lock-closed" onPress={props.onPay} busy={props.paying} block />
+          <View style={{ gap: 10 }}>
+            {(!order.provider_order_id || order.provider === 'razorpay') && (!order.available_providers || order.available_providers.includes('razorpay')) ? (
+              <Button label={payLabel} leadingIcon="lock-closed" onPress={props.onPay} busy={props.paying} block />
+            ) : null}
+            {(!order.provider_order_id || order.provider === 'payintelli') && props.onPayPayIntelli ? (
+              <Button
+                label={props.paying ? 'Opening secure checkout…' : (order.mode === 'test' ? 'Pay with PayIntelli · TEST' : 'Pay with PayIntelli')}
+                leadingIcon="card-outline"
+                variant={(!order.provider_order_id && order.available_providers?.includes('razorpay')) ? 'outline' : undefined}
+                onPress={props.onPayPayIntelli}
+                disabled={props.paying}
+                block
+              />
+            ) : null}
+          </View>
         ) : null}
         {pending && order.demo ? (
           <View style={{ gap: 10 }}>

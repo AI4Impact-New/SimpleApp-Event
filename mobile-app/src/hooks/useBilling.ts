@@ -46,8 +46,8 @@ export function useCreateDemoOrder() {
 export function useCreateProgrammePlusOrder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ courseId, requestId }: { courseId: string; requestId: string }) =>
-      api.createProgrammePlusOrder(courseId, requestId),
+    mutationFn: ({ courseId, requestId, provider }: { courseId: string; requestId: string; provider?: 'razorpay' | 'payintelli' }) =>
+      api.createProgrammePlusOrder(courseId, requestId, provider),
     onSuccess: (order) => {
       queryClient.setQueryData(['billing', 'order', order.id], order);
       queryClient.invalidateQueries({ queryKey: ['me', 'purchases'] });

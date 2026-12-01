@@ -33,10 +33,14 @@ export interface DemoOrder {
   notice?: string;
   demo: boolean;
   mode?: 'test' | 'live';
+  provider?: 'razorpay' | 'payintelli';
+  payment_provider?: string;
+  available_providers?: ('razorpay' | 'payintelli')[];
   provider_order_id?: string;
   provider_payment_id?: string;
   refunded_paise?: number;
   checkout?: Record<string, unknown>;
+  payintelli?: import('@/utils/payintelli').PayIntelliSessionConfig;
 }
 
 export type DemoCheckoutAction = 'complete_demo' | 'cancel';

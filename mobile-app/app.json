@@ -61,7 +61,8 @@
         {
           "color": "#0ea5e9"
         }
-      ]
+      ],
+      "expo-web-browser"
     ]
   }
 }

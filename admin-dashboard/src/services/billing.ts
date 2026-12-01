@@ -26,11 +26,15 @@ export interface Order {
   checkout_url: string;
   demo: boolean;
   mode?: "test" | "live";
+  provider?: "razorpay" | "payintelli";
+  payment_provider?: string;
+  available_providers?: ("razorpay" | "payintelli")[];
   provider_payment_id?: string;
   provider_order_id?: string;
   refunded_paise?: number;
   notice?: string;
   checkout?: Record<string, unknown>;
+  payintelli?: import("@/utils/payintelli").PayIntelliSessionConfig;
 }
 export const money = (paise: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(
@@ -58,7 +62,7 @@ export const billing = {
     ),
   order: (id: string) =>
     api.learningRequest<Order>("GET", `/billing/orders/${id}`),
-  prepare: (id: string) => api.learningRequest<Order>("POST", `/billing/orders/${id}/checkout`, {}),
+  prepare: (id: string, provider?: "razorpay" | "payintelli") => api.learningRequest<Order>("POST", `/billing/orders/${id}/checkout`, provider ? { provider } : {}),
   verify: (id: string, result: import('@/utils/razorpay').CheckoutResult) => api.learningRequest<Order>("POST", `/billing/orders/${id}/verify`, result),
   reconcile: (id: string) => api.learningRequest<Order>("POST", `/billing/orders/${id}/reconcile`, {}),
   finish: (id: string, action: "complete_demo" | "cancel") =>

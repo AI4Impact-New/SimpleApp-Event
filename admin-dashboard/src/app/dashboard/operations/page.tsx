@@ -15,6 +15,7 @@ type Readiness = {
   payments?: string;
   payment_mode?: string | null;
   payment_providers?: string[];
+  programme_payment_required?: boolean;
 };
 export default function Operations() {
   const [data, setData] = useState<Readiness | null>(null),
@@ -82,7 +83,7 @@ export default function Operations() {
                   ? 'A payment provider is enabled, but its configuration needs attention.'
                   : 'Online payments are not enabled. Historical demo orders do not grant course access.'}
             </p>
-            <p className="mt-2 text-sm text-gray-600">Verify failed, cancelled and timed-out checkout flows before accepting payments.</p>
+            <p className="mt-2 text-sm text-gray-600">Programme+ requires a separate verified payment. Verify failed, cancelled and timed-out checkout flows before accepting payments.</p>
           </section>
           <section className="rounded-xl border bg-white p-5">
             <h2 className="font-semibold">Native push notifications</h2>

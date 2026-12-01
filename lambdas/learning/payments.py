@@ -519,12 +519,21 @@ def _finalize_order_settlement(cur, row, provider_payment_id, refunded_paise, so
             cur.execute("SELECT 1 FROM payment_orders WHERE user_id=%s AND course_id=%s AND course_title LIKE 'Programme+ · %%' AND status IN ('paid','partially_refunded') AND id<>%s", (row['user_id'], row['course_id'], row['id']))
             if not cur.fetchone():
                 cur.execute("UPDATE programme_entitlements SET active=false WHERE user_id=%s AND course_id=%s", (row['user_id'], row['course_id']))
-        else:
+        elif row['status'] == 'pending':
             cur.execute("INSERT INTO programme_entitlements(user_id,course_id,active) VALUES(%s,%s,true) ON CONFLICT(user_id,course_id) DO UPDATE SET active=true", (row['user_id'], row['course_id']))
             cur.execute("SELECT 1 FROM course_registrations WHERE user_id=%s AND course_id=%s AND status IN ('registered','completed')", (row['user_id'], row['course_id']))
             if cur.fetchone():
-                from programme.common import entitlement
-                entitlement(cur, str(row['user_id']), str(row['course_id']))
+                from programme.common import entitlement, credit
+                uid, cid = str(row['user_id']), str(row['course_id'])
+                entitlement(cur, uid, cid)
+                # Preserve staff top-ups while ensuring a first paid purchase includes its quotas.
+                for kind, included in [('handholding', 5), ('ai_interview', 10)]:
+                    cur.execute('SELECT balance FROM programme_wallets WHERE user_id=%s AND course_id=%s AND kind=%s FOR UPDATE', (uid,cid,kind))
+                    balance = cur.fetchone()['balance']
+                    if balance < included:
+                        credit(cur, uid, cid, kind, included-balance,
+                               str(uuid.uuid5(uuid.UUID(str(row['id'])), 'purchase-quota:'+kind)),
+                               'Programme+ paid purchase included credits', {'id':str(row.get('created_by') or row['user_id'])})
     else:
         source = f'{source_prefix}:' + str(row['id'])
         if status == 'refunded':

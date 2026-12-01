@@ -163,6 +163,7 @@ resource "aws_lambda_function" "learning" {
       VIDEO_SIGNER_SECRET_ARN         = aws_secretsmanager_secret.video_signer.arn
       CERTIFICATE_VERIFY_BASE_URL     = aws_apigatewayv2_api.main.api_endpoint
       CERTIFICATE_VERIFY_PAGE_URL     = "https://www.ai4impact.in/verify"
+      PROGRAMME_REQUIRE_PAID          = "true"
       PROGRAMME_NOTIFICATIONS_ENABLED = tostring(var.programme_notifications_enabled)
       RESEND_WEBHOOK_SECRET_ARN       = aws_secretsmanager_secret.resend_webhook.arn
       TRANSACTIONAL_EMAIL_ENABLED     = tostring(var.transactional_email_enabled)

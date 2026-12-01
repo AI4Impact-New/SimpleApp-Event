@@ -3,6 +3,8 @@ export interface Price {
   id: string;
   title: string;
   slug: string;
+  /** Present on the admin pricing list, which also includes drafts. */
+  status?: "draft" | "published";
   marked_price_paise: number;
   discount_percentage: number;
   discount_paise: number;

@@ -39,6 +39,13 @@ def catalog(actor):
     return [{**r,**amounts(int(r['marked_price_paise']),r['discount_bps'])} for r in rows]
 
 
+def admin_catalog(actor):
+    """Admin pricing list: drafts included so a course can be priced before it goes live."""
+    admin(actor)
+    rows=execute_query('SELECT id,title,slug,status,marked_price_paise,discount_bps FROM courses WHERE archived=false ORDER BY display_order,id',fetch='all') or []
+    return [{**r,**amounts(int(r['marked_price_paise']),r['discount_bps'])} for r in rows]
+
+
 def set_price(actor,cid,body):
     admin(actor);cid=identifier(cid)
     if set(body)-{'marked_price_paise','discount_percentage'}: raise ApiError(400,'Unknown pricing field')

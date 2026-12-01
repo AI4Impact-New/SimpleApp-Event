@@ -24,7 +24,7 @@ import { isWeb } from '@/hooks/useWebLayout';
 import { WebCheckout } from '@/components/web/WebCheckout';
 import { formatLocalDateTime } from '@/utils/datetime';
 import { formatPaise } from '@/utils/money';
-import { isOrderLinkExpired, orderStatusDisplay } from '@/utils/billing';
+import { isOrderLinkExpired, orderStatusDisplay, canPayWithProvider } from '@/utils/billing';
 import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from '@/utils/razorpay';
 import { openPayIntelli } from '@/utils/payintelli';
 import { useQueryClient } from '@tanstack/react-query';
@@ -374,12 +374,12 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
           </>
         ) : null}
 
-        {!order.demo && pending && (!order.provider_order_id || order.provider === 'razorpay') && (!order.available_providers || order.available_providers.includes('razorpay')) ? (
+        {!order.demo && pending && canPayWithProvider(order, 'razorpay') ? (
           <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} disabled={paying} onPress={() => void pay('razorpay')}>
             <Text style={styles.primaryText}>{paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely · TEST' : 'Pay securely'}</Text>
           </TouchableOpacity>
         ) : null}
-        {!order.demo && pending && (!order.provider_order_id || order.provider === 'payintelli') && order.available_providers?.includes('payintelli') ? (
+        {!order.demo && pending && canPayWithProvider(order, 'payintelli') ? (
           <TouchableOpacity accessibilityRole="button" style={order.available_providers?.includes('razorpay') ? styles.secondaryBtn : styles.primaryBtn} disabled={paying} onPress={() => void pay('payintelli')}>
             <Text style={order.available_providers?.includes('razorpay') ? styles.secondaryText : styles.primaryText}>
               {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay with PayIntelli · TEST' : 'Pay with PayIntelli'}

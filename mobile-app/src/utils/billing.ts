@@ -19,3 +19,26 @@ export function orderStatusDisplay(order: DemoOrder): { label: string; color: st
     cancelled: { label: 'Cancelled', color: colors.error },
   }[order.status];
 }
+
+/** Provider locked onto an initiated order, inferred from refs if `order.provider` is absent on older backends. */
+export function lockedOrderProvider(
+  order?: Pick<DemoOrder, 'provider' | 'provider_order_id' | 'provider_payment_id'> | null
+): 'razorpay' | 'payintelli' | undefined {
+  if (!order?.provider_order_id && !order?.provider_payment_id) return undefined;
+  if (order.provider === 'razorpay' || order.provider === 'payintelli') return order.provider;
+  const orderRef = String(order.provider_order_id || '').trim();
+  const payRef = String(order.provider_payment_id || '').trim();
+  if (orderRef.startsWith('order_') || payRef.startsWith('pay_')) return 'razorpay';
+  if (orderRef || payRef) return 'payintelli';
+  return undefined;
+}
+
+export function canPayWithProvider(
+  order: Pick<DemoOrder, 'provider' | 'provider_order_id' | 'provider_payment_id' | 'available_providers'> | null | undefined,
+  provider: 'razorpay' | 'payintelli'
+): boolean {
+  const locked = lockedOrderProvider(order);
+  if (locked && locked !== provider) return false;
+  if (order?.available_providers) return order.available_providers.includes(provider);
+  return provider === 'razorpay';
+}

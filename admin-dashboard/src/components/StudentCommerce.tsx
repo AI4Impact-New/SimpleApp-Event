@@ -148,8 +148,12 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                 {new Date(order.expires_at).toLocaleString()}
               </p>
               <div className="flex flex-wrap gap-4">
-                {!order.demo && order.status === "pending" && <>
-                  {(!order.provider_order_id || order.provider === "razorpay") && (!order.available_providers || order.available_providers.includes("razorpay")) && (
+                {!order.demo && order.status === "pending" && (() => {
+                  const locked = !order.provider_order_id && !order.provider_payment_id
+                    ? undefined
+                    : order.provider ?? (order.provider_order_id?.startsWith("order_") || order.provider_payment_id?.startsWith("pay_") ? "razorpay" : "payintelli");
+                  return <>
+                  {(!locked || locked === "razorpay") && (!order.available_providers || order.available_providers.includes("razorpay")) && (
                     <button disabled={busy} onClick={() => void act(async () => {
                       const prepared = await billing.prepare(order.id, "razorpay");
                       if (prepared.checkout) {
@@ -176,7 +180,7 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                       setOrder(updated);
                     })} className="bg-primary-600 text-white px-4 py-3 rounded-lg disabled:opacity-50">Pay with Razorpay {order.mode === 'test' ? '· TEST' : ''}</button>
                   )}
-                  {(!order.provider_order_id || order.provider === "payintelli") && (order.available_providers?.includes("payintelli") || process.env.NEXT_PUBLIC_PAYINTELLI_ENABLED === "true") && (
+                  {(!locked || locked === "payintelli") && (order.available_providers?.includes("payintelli") || process.env.NEXT_PUBLIC_PAYINTELLI_ENABLED === "true") && (
                     <button disabled={busy} onClick={() => void act(async () => {
                       const prepared = await billing.prepare(order.id, "payintelli");
                       if (prepared.payintelli) {
@@ -206,7 +210,8 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                     }
                     setOrder(updated);
                   })} className="border px-4 py-3 rounded-lg">Check payment status</button>
-                </>}
+                </>;
+                })()}
                 {order.status === "pending" && order.demo && (
                   <>
                     <button

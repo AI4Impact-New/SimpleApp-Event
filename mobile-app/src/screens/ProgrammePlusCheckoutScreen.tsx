@@ -12,7 +12,7 @@ import { useMyPurchases, useCreateProgrammePlusOrder } from '@/hooks/useBilling'
 import { api } from '@/services/api';
 import { apiErrorMessage } from '@/services/apiErrors';
 import type { DemoOrder } from '@/types/billing';
-import { isOrderLinkExpired } from '@/utils/billing';
+import { isOrderLinkExpired, canPayWithProvider, lockedOrderProvider } from '@/utils/billing';
 import { formatPaise } from '@/utils/money';
 import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from '@/utils/razorpay';
 import { openPayIntelli } from '@/utils/payintelli';
@@ -377,7 +377,7 @@ export function ProgrammePlusCheckoutScreen({
             <Text style={styles.checkText}>I understand Programme+ is an optional add-on and agree to the programme terms.</Text>
           </Pressable>
 
-          {(!order?.provider_order_id || order.provider === 'razorpay') && (
+          {canPayWithProvider(order, 'razorpay') && (
           <Pressable
             onPress={() => void handlePay('razorpay')}
             disabled={!canPay}
@@ -405,7 +405,7 @@ export function ProgrammePlusCheckoutScreen({
           </Pressable>
           )}
 
-          {(!order?.provider_order_id || order.provider === 'payintelli') && (order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? (
+          {(!lockedOrderProvider(order) || lockedOrderProvider(order) === 'payintelli') && (order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? (
             <Pressable
               onPress={() => void handlePay('payintelli')}
               disabled={!canPay}

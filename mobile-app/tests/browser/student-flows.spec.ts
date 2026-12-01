@@ -432,6 +432,7 @@ for (const width of [390, 1440]) for (const outcome of ['captured', 'authorized'
   let status = 'pending', verified = 0, prepared = 0;
   const order = () => ({ id: aid, course_id: cid, user_id: cid, course_title: 'Payment QA course', buyer_name: 'QA learner', buyer_email: 'qa@example.invalid',
     marked_price_paise: 10000, discount_bps: 1000, discount_paise: 1000, total_paise: 9000, currency: 'INR', status,
+    provider_order_id: 'order_QA',
     created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(), demo: false, mode: 'test', notice: 'Test payment. No real money is collected.' });
   page.on('dialog', dialog => dialog.accept());
   await page.route('https://*.execute-api.ap-south-1.amazonaws.com/**', async route => {

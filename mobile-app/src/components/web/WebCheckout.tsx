@@ -12,6 +12,7 @@ import type { PaymentFailureDiagnosis } from '@/utils/razorpay';
 import { colors, fonts, palette } from '@/theme/colors';
 import { formatLocalDateTime } from '@/utils/datetime';
 import { formatPaise } from '@/utils/money';
+import { canPayWithProvider, lockedOrderProvider } from '@/utils/billing';
 
 type PressState = { pressed: boolean; hovered?: boolean };
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -188,6 +189,9 @@ function PaymentProblem({ failure, message }: { failure: PaymentFailureDiagnosis
 
 function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean }) {
   const { order, pending } = props;
+  const locked = lockedOrderProvider(order);
+  const canRazorpay = canPayWithProvider(order, 'razorpay');
+  const canPayIntelli = canPayWithProvider(order, 'payintelli') && !!props.onPayPayIntelli;
   const payLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely · TEST' : 'Pay securely';
   return (
     <View style={[styles.card, props.wide && styles.aside]}>
@@ -206,14 +210,14 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
 
         {pending && !order.demo ? (
           <View style={{ gap: 10 }}>
-            {(!order.provider_order_id || order.provider === 'razorpay') && (!order.available_providers || order.available_providers.includes('razorpay')) ? (
+            {canRazorpay ? (
               <Button label={payLabel} leadingIcon="lock-closed" onPress={props.onPay} busy={props.paying} block />
             ) : null}
-            {(!order.provider_order_id || order.provider === 'payintelli') && props.onPayPayIntelli ? (
+            {canPayIntelli && props.onPayPayIntelli ? (
               <Button
                 label={props.paying ? 'Opening secure checkout…' : (order.mode === 'test' ? 'Pay with PayIntelli · TEST' : 'Pay with PayIntelli')}
                 leadingIcon="card-outline"
-                variant={(!order.provider_order_id && order.available_providers?.includes('razorpay')) ? 'outline' : undefined}
+                variant={(!locked && order.available_providers?.includes('razorpay')) ? 'outline' : undefined}
                 onPress={props.onPayPayIntelli}
                 disabled={props.paying}
                 block

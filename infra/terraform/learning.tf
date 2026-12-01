@@ -173,6 +173,10 @@ resource "aws_lambda_function" "learning" {
       EXPO_PROJECT_ID                 = var.expo_project_id
       RAZORPAY_ENABLED                = tostring(var.razorpay_enabled)
       RAZORPAY_SECRET_ARN             = aws_secretsmanager_secret.razorpay.arn
+      PAYINTELLI_ENABLED              = tostring(var.payintelli_enabled)
+      PAYINTELLI_SECRET_ARN           = aws_secretsmanager_secret.payintelli.arn
+      PAYINTELLI_BASE_URL             = var.payintelli_base_url
+      PAYINTELLI_WEBHOOK_URL          = "${aws_apigatewayv2_api.main.api_endpoint}/webhooks/payintelli"
       STUDENT_CHECKOUT_URL            = "${local.student_portal_public_url}/checkout"
       CHECKOUT_PAGE_URL               = "https://admin.ai4impact.in/checkout"
     })

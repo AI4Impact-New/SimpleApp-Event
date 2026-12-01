@@ -24,8 +24,9 @@ import { isWeb } from '@/hooks/useWebLayout';
 import { WebCheckout } from '@/components/web/WebCheckout';
 import { formatLocalDateTime } from '@/utils/datetime';
 import { formatPaise } from '@/utils/money';
-import { isOrderLinkExpired, orderStatusDisplay } from '@/utils/billing';
+import { isOrderLinkExpired, orderStatusDisplay, canPayWithProvider } from '@/utils/billing';
 import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from '@/utils/razorpay';
+import { openPayIntelli } from '@/utils/payintelli';
 import { useQueryClient } from '@tanstack/react-query';
 import { downloadAndSharePdf } from '@/utils/sharePdf';
 
@@ -84,14 +85,28 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
     await queryClient.invalidateQueries({ queryKey: ['learning'] });
     await queryClient.invalidateQueries({ queryKey: ['courses'] });
   };
-  const pay = async () => {
+  const pay = async (selectedProvider?: 'razorpay' | 'payintelli') => {
     if (!order || paying) return;
     setPaying(true);
     setPaymentError('');
     try {
-      if (Platform.OS !== 'web') { await Linking.openURL(order.checkout_url); return; }
-      const prepared = await api.preparePayment(orderId);
-      if (prepared.checkout) {
+      if (Platform.OS !== 'web' && selectedProvider !== 'payintelli') {
+        await Linking.openURL(order.checkout_url);
+        return;
+      }
+      const prepared = await api.preparePayment(orderId, selectedProvider);
+      if (prepared.payintelli) {
+        const res = await openPayIntelli(prepared.payintelli, prepared.checkout_url || order.checkout_url);
+        if (res.completed) {
+          setPaymentError('');
+          setPaymentFailure(null);
+          clearUrlFailureState();
+        } else if (res.error) {
+          const diag = formatPaymentFailure({ description: res.error });
+          setPaymentFailure(diag);
+          setPaymentError(diag.message);
+        }
+      } else if (prepared.checkout) {
         let failureInfo: PaymentFailureDiagnosis | null = null;
         const result = await openRazorpay({
           ...prepared.checkout,
@@ -207,7 +222,8 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
         demoBusy={finish.isPending}
         paymentFailure={paymentFailure}
         paymentError={paymentError}
-        onPay={() => void pay()}
+        onPay={() => void pay(!order?.available_providers || order.available_providers.includes('razorpay') ? 'razorpay' : 'payintelli')}
+        onPayPayIntelli={order?.available_providers?.includes('payintelli') ? () => void pay('payintelli') : undefined}
         onCheckStatus={() => void refreshPayment().catch(e => notify('Payment status', apiErrorMessage(e, 'Please retry checking payment.')))}
         onDownload={() => void downloadInvoice()}
         onCompleteDemo={() => void runAction('complete_demo')}
@@ -358,9 +374,18 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
           </>
         ) : null}
 
-        {!order.demo && pending ? <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} disabled={paying} onPress={() => void pay()}>
-          <Text style={styles.primaryText}>{paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely · TEST' : 'Pay securely'}</Text>
-        </TouchableOpacity> : null}
+        {!order.demo && pending && canPayWithProvider(order, 'razorpay') ? (
+          <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} disabled={paying} onPress={() => void pay('razorpay')}>
+            <Text style={styles.primaryText}>{paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely · TEST' : 'Pay securely'}</Text>
+          </TouchableOpacity>
+        ) : null}
+        {!order.demo && pending && canPayWithProvider(order, 'payintelli') ? (
+          <TouchableOpacity accessibilityRole="button" style={order.available_providers?.includes('razorpay') ? styles.secondaryBtn : styles.primaryBtn} disabled={paying} onPress={() => void pay('payintelli')}>
+            <Text style={order.available_providers?.includes('razorpay') ? styles.secondaryText : styles.primaryText}>
+              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay with PayIntelli · TEST' : 'Pay with PayIntelli'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
         {!order.demo && order.status === 'pending' ? <TouchableOpacity accessibilityRole="button" style={styles.secondaryBtn} disabled={paying} onPress={() => void refreshPayment().catch(e => notify('Payment status', apiErrorMessage(e, 'Please retry checking payment.')))}>
           <Text style={styles.secondaryText}>Check payment status</Text>
         </TouchableOpacity> : null}

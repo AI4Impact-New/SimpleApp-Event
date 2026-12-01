@@ -363,13 +363,24 @@ class ApiService {
     return response.data;
   }
 
+  /** Creates or reuses a Programme+ add-on checkout order for an enrolled course. */
+  async createProgrammePlusOrder(courseId: string, requestId: string, provider?: 'razorpay' | 'payintelli'): Promise<DemoOrder> {
+    const response = await this.client.post('/billing/orders', {
+      course_id: courseId,
+      product_type: 'programme_plus',
+      request_id: requestId,
+      ...(provider ? { provider } : {}),
+    });
+    return response.data;
+  }
+
   async getDemoOrder(orderId: string): Promise<DemoOrder> {
     const response = await this.client.get(`/billing/orders/${orderId}`);
     return response.data;
   }
 
-  async preparePayment(orderId: string): Promise<DemoOrder> {
-    return (await this.client.post(`/billing/orders/${orderId}/checkout`, {})).data;
+  async preparePayment(orderId: string, provider?: 'razorpay' | 'payintelli'): Promise<DemoOrder> {
+    return (await this.client.post(`/billing/orders/${orderId}/checkout`, provider ? { provider } : {})).data;
   }
   async verifyPayment(orderId: string, result: import('@/utils/razorpay').CheckoutResult): Promise<DemoOrder> {
     return (await this.client.post(`/billing/orders/${orderId}/verify`, result)).data;

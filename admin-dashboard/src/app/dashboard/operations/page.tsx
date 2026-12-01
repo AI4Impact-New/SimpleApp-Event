@@ -12,6 +12,9 @@ type Readiness = {
   failed_push_jobs: number;
   push_configured: boolean;
   expo_project_id: string | null;
+  payments?: string;
+  payment_mode?: string | null;
+  payment_providers?: string[];
 };
 export default function Operations() {
   const [data, setData] = useState<Readiness | null>(null),
@@ -71,6 +74,17 @@ export default function Operations() {
             ))}
           </div>
           <section className="rounded-xl border bg-white p-5">
+            <h2 className="font-semibold">Online payments</h2>
+            <p className="mt-2 text-sm">
+              {data.payments === 'configured'
+                ? `Configured in ${data.payment_mode} mode. Providers: ${(data.payment_providers || []).join(', ')}.`
+                : data.payments === 'configuration_required'
+                  ? 'A payment provider is enabled, but its configuration needs attention.'
+                  : 'Online payments are not enabled. Historical demo orders do not grant course access.'}
+            </p>
+            <p className="mt-2 text-sm text-gray-600">Verify failed, cancelled and timed-out checkout flows before accepting payments.</p>
+          </section>
+          <section className="rounded-xl border bg-white p-5">
             <h2 className="font-semibold">Native push notifications</h2>
             <p className="mt-2 text-sm">
               {data.push_configured
@@ -97,8 +111,8 @@ export default function Operations() {
                 physical-device push.
               </li>
               <li>
-                Keep checkout in demo mode until a separate payment release is
-                approved.
+                Confirm the configured payment mode, approved prices and refund
+                policy before collecting live payments.
               </li>
             </ul>
             <a

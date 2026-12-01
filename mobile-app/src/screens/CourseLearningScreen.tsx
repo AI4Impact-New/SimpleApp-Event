@@ -14,14 +14,14 @@ import {
 import { SafeAreaView } from '@/components/SafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenHeader } from '@/components/ScreenHeader';
-import { useLearningHome, useCourseExams, useIssueCertificate, useMyCertificates } from '@/hooks/useLearning';
+import { useLearningHome, useCourseContent, useCourseExams, useIssueCertificate, useMyCertificates } from '@/hooks/useLearning';
 import { api } from '@/services/api';
 import { shareTextFile } from '@/utils/sharePdf';
 import { apiErrorMessage } from '@/services/apiErrors';
-import type { AccessState, Completion, Exam, LearningClass } from '@/types/learning';
+import type { AccessState, Completion, CourseResource, Exam, LearningClass } from '@/types/learning';
 import { colors, spacing, borderRadius } from '@/theme/colors';
 import { formatLocalDate, formatLocalDateTime, formatLocalTimeRange, formatDuration } from '@/utils/datetime';
-import { lectureAccess, REQUIREMENT_LABELS } from '@/utils/learning';
+import { formatBytes, groupCurriculum, lectureAccess, REQUIREMENT_LABELS } from '@/utils/learning';
 import { isWeb } from '@/hooks/useWebLayout';
 import { WebCourseWorkspace, WebCourseWorkspaceError, WebCourseWorkspaceSkeleton } from '@/components/web/WebCourseWorkspace';
 
@@ -41,16 +41,36 @@ export function CourseLearningScreen({
   onCertificateIssued,
 }: CourseLearningScreenProps) {
   const home = useLearningHome(courseId);
+  const content = useCourseContent(courseId);
   const exams = useCourseExams(courseId);
+  const [openingResource, setOpeningResource] = React.useState<string | null>(null);
   const issueCertificate = useIssueCertificate();
   const certificates = useMyCertificates();
   const hasCertificate = (certificates.data ?? []).some((c) => c.course_id === courseId && !c.revoked_at);
   // Progress refreshes on app foreground (focusManager + staleTime 0) and when the player/exam invalidate it.
   const { refetch: refetchHome } = home;
   const { refetch: refetchExams } = exams;
+  const { refetch: refetchContent } = content;
   const refetchAll = () => {
     refetchHome();
+    refetchContent();
     refetchExams();
+  };
+
+  // Course files are private: fetch a fresh short-lived link on every tap.
+  const openResource = async (resource: CourseResource) => {
+    setOpeningResource(resource.id);
+    try {
+      const { url } = await api.getCourseResourceLink(courseId, resource.id);
+      if (isWeb && typeof window !== 'undefined') window.location.assign(url);
+      else await Linking.openURL(url);
+    } catch (err) {
+      const message = apiErrorMessage(err, 'Could not open this file. Try again.');
+      if (isWeb && typeof window !== 'undefined') window.alert(message);
+      else Alert.alert('File unavailable', message);
+    } finally {
+      setOpeningResource(null);
+    }
   };
 
   const handleIssue = async () => {
@@ -113,6 +133,11 @@ export function CourseLearningScreen({
         course={home.data.course}
         classes={home.data.classes}
         completion={home.data.completion}
+        content={content.data}
+        contentError={content.isError}
+        onRetryContent={() => refetchContent()}
+        openingResource={openingResource}
+        onOpenResource={openResource}
         exams={{
           list: exams.data ?? [],
           loading: exams.isLoading,
@@ -163,6 +188,7 @@ export function CourseLearningScreen({
   const recorded = classes.filter((c) => c.class_type === 'recorded');
   const live = classes.filter((c) => c.class_type !== 'recorded');
   const examList = exams.data ?? [];
+  const curriculum = groupCurriculum(recorded, content.data);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -186,10 +212,44 @@ export function CourseLearningScreen({
           onViewCertificate={onCertificateIssued}
         />
 
-        {recorded.length > 0 && (
+        {curriculum.modules.map((module, index) => (
+          <View key={module.key} style={styles.section}>
+            <Text style={styles.moduleLabel}>Module {index + 1}</Text>
+            <Text style={styles.sectionTitle}>{module.title}</Text>
+            <ResourceList resources={module.resources} opening={openingResource} onOpen={openResource} />
+            {module.entries.map((entry) =>
+              entry.kind === 'lecture' ? (
+                <View key={entry.key}>
+                  <RecordedRow lecture={entry.lecture} onPress={() => onPlayLecture(entry.lecture)} />
+                  <ResourceList resources={entry.resources} opening={openingResource} onOpen={openResource} nested />
+                </View>
+              ) : (
+                <View key={entry.key} style={styles.row}>
+                  <Ionicons name="folder-open-outline" size={28} color={colors.primary} />
+                  <View style={styles.rowBody}>
+                    <Text style={styles.rowTitle} numberOfLines={2}>{entry.title}</Text>
+                    <Text style={styles.muted}>Resources</Text>
+                    <ResourceList resources={entry.resources} opening={openingResource} onOpen={openResource} />
+                  </View>
+                </View>
+              ),
+            )}
+          </View>
+        ))}
+
+        {content.isError ? (
+          <View style={[styles.inlineError, styles.section]}>
+            <Text style={styles.muted}>Course files could not be loaded.</Text>
+            <TouchableOpacity onPress={() => refetchContent()} accessibilityRole="button">
+              <Text style={styles.retryLink}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {curriculum.ungrouped.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Recorded lectures</Text>
-            {recorded.map((lecture) => (
+            <Text style={styles.sectionTitle}>{curriculum.modules.length ? 'More lectures' : 'Recorded lectures'}</Text>
+            {curriculum.ungrouped.map((lecture) => (
               <RecordedRow key={lecture.id} lecture={lecture} onPress={() => onPlayLecture(lecture)} />
             ))}
           </View>
@@ -379,6 +439,43 @@ function RecordedRow({ lecture, onPress }: { lecture: LearningClass; onPress: ()
   );
 }
 
+function ResourceList({
+  resources,
+  opening,
+  onOpen,
+  nested,
+}: {
+  resources: CourseResource[];
+  opening: string | null;
+  onOpen: (resource: CourseResource) => void;
+  nested?: boolean;
+}) {
+  if (!resources.length) return null;
+  return (
+    <View style={[styles.resources, nested && styles.resourcesNested]}>
+      {resources.map((resource) => (
+        <TouchableOpacity
+          key={resource.id}
+          style={styles.resource}
+          onPress={() => onOpen(resource)}
+          disabled={opening === resource.id}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={`Download ${resource.filename}`}
+        >
+          {opening === resource.id ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <Ionicons name="document-attach-outline" size={16} color={colors.primary} />
+          )}
+          <Text style={styles.resourceName} numberOfLines={1}>{resource.filename}</Text>
+          <Text style={styles.resourceSize}>{formatBytes(Number(resource.size_bytes))}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
 function LiveRow({ lecture }: { lecture: LearningClass }) {
   const online = lecture.class_type === 'online';
   return (
@@ -430,6 +527,45 @@ function ExamRow({ exam, onPress }: { exam: Exam; onPress: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  moduleLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  resources: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  resourcesNested: {
+    marginTop: -spacing.xs,
+    paddingLeft: spacing.xl,
+  },
+  resource: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    maxWidth: '100%',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.backgroundCard,
+  },
+  resourceName: {
+    flexShrink: 1,
+    fontSize: 13,
+    color: colors.text,
+  },
+  resourceSize: {
+    fontSize: 12,
+    color: colors.textMuted,
+  },
   calendarBtn: {
     flexDirection: 'row',
     alignItems: 'center',

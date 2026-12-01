@@ -9,7 +9,7 @@ Assessment performed on 1 December 2026. This is readiness for a guided web demo
 - A synthetic learner completed a real Cognito sign-in and opened Home, My learning, catalogue, events, a course workspace, protected video and Programme+. The mobile viewport had no horizontal page overflow.
 - Real private S3 uploads, browser multipart/CORS, missing-file rejection, manifest conflicts, idempotent/concurrent import publication, enrolled resource download, unenrolled denial, CloudFront MP4 range delivery and the email watermark response passed against production using temporary QA data.
 - Authenticated API sampling covered onboarding, fee ledger, batches, Programme+ sessions/jobs/deliveries and learner learning/purchases/inbox/certificates. Fifteen authenticated endpoint/role combinations returned HTTP 200 for three samples each. Their sample medians ranged from 98 to 128 ms before final release alignment. Unauthenticated `/courses` and `/events` correctly returned HTTP 401.
-- Local checks: 329 backend tests, 12 student resilience tests, 34 student browser tests and 32 focused Admin browser tests passed. The intermittent job-publisher regression passed three consecutive reruns after synchronizing the loading state during section changes.
+- Local checks: 334 backend tests, 12 student resilience tests, 34 student browser tests and 32 focused Admin browser tests passed. The intermittent job-publisher regression passed three consecutive reruns after synchronizing the loading state during section changes.
 - Long-recording live tests that require their original 23-minute fixture were not run under that fixture. Separate real-video browser/API checks covered the temporary recording. Simulated browser gateway tests cover capture, authorization-only, dismissal, gateway errors and Programme+ failure. No real payment was charged, refunded or settled during this assessment.
 
 ## Backend and database observations
@@ -37,6 +37,12 @@ Five representative read-only EXPLAIN ANALYZE queries completed in 0.019–0.041
 - Native checkout PR #93 and learner-ID PR #89 remain separate unmerged changes at assessment time.
 - The current catalogue contains courses without classes. Select a prepared course for the demo. Content readiness is a course-by-course task.
 - Real card/UPI failure, refund and settlement need a separately authorized gateway acceptance run. Do not create fictitious live cash/bank receipts during the presentation.
+
+## Programme+ policy correction
+
+The CEO confirmed on 1 December that Programme+ requires a separate verified payment. Inspection found the old included-access entitlement helper could create credits from course enrolment alone. Paid mode now requires a captured, unrefunded Programme+ order with a provider payment reference. The default and Terraform setting are paid mode. This also blocks a legacy active entitlement from bypassing purchase.
+
+Tests explicitly cover unpaid and failed attempts, legacy entitlement bypass, successful capture, duplicate capture, partial/full refund, preservation of course access, first-purchase quotas and administrator suspension. The historical regression fixtures explicitly select included compatibility mode; the paid-policy integration cases select the production policy.
 
 ## Suggested live walkthrough
 

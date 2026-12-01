@@ -25,4 +25,4 @@ def readiness(actor):
             payment_status = 'configuration_required'
     return {'database':'ok',**rows,'push_configured':bool(os.environ.get('EXPO_PROJECT_ID')),
             'expo_project_id':os.environ.get('EXPO_PROJECT_ID') or None,
-            'payments':payment_status,'payment_mode':payment_mode,'payment_providers':providers,'marketing_group':'Marketing','api_version':'2026-10-launch-readiness'}
+            'payments':payment_status,'payment_mode':payment_mode,'payment_providers':providers,'programme_payment_required':os.environ.get('PROGRAMME_REQUIRE_PAID','true').lower()=='true','marketing_group':'Marketing','api_version':'2026-10-launch-readiness'}

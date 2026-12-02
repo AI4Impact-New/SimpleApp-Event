@@ -273,7 +273,7 @@ export function ProgrammePlusCheckoutScreen({
 
       <View style={styles.card}>
         <View style={styles.spread}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.planTitle}>Programme+</Text>
             <Text style={styles.muted}>Optional career layer · add-on to your course</Text>
           </View>
@@ -504,7 +504,7 @@ const styles = StyleSheet.create({
   divider: { height: 1, backgroundColor: palette.slate150 },
   list: { gap: 10 },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  listText: { ...text, fontSize: 14, color: palette.navy850 },
+  listText: { ...text, flex: 1, flexShrink: 1, fontSize: 14, color: palette.navy850 },
   link: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
   linkText: { ...text, fontSize: 13, fontWeight: '500', color: palette.teal700 },
   totalLabel: { ...text, fontSize: 15, fontWeight: '600', color: palette.navy850 },
@@ -516,8 +516,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    height: 48,
+    minHeight: 48,
     paddingHorizontal: 20,
+    paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: palette.slate150,
   },
@@ -527,21 +528,22 @@ const styles = StyleSheet.create({
   payBtnHover: {
     backgroundColor: palette.teal700,
   },
-  payText: { ...text, fontSize: 15, fontWeight: '600', color: palette.slate500 },
+  payText: { ...text, flexShrink: 1, textAlign: 'center', fontSize: 15, fontWeight: '600', color: palette.slate500 },
   payTextActive: { color: colors.white },
   secondaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    height: 48,
+    minHeight: 48,
     paddingHorizontal: 18,
+    paddingVertical: 12,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: palette.teal600,
     backgroundColor: colors.backgroundCard,
   },
-  secondaryBtnText: { ...text, fontSize: 14, fontWeight: '600', color: palette.teal700 },
+  secondaryBtnText: { ...text, flexShrink: 1, textAlign: 'center', fontSize: 14, fontWeight: '600', color: palette.teal700 },
   note: { ...text, fontSize: 12, lineHeight: 18, color: palette.slate500, textAlign: 'center' },
   errorBanner: {
     flexDirection: 'row',

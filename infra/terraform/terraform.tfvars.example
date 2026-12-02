@@ -16,3 +16,8 @@ vpc_id                 = "vpc-0d810a9529b474625"
 vpc_cidr               = "172.31.0.0/16"
 db_publicly_accessible = false
 db_password = "REPLACE_WITH_A_RANDOM_PASSWORD"
+
+# Payment gateways (populate AWS Secrets Manager `${project_name}/payintelli` or `${project_name}/razorpay` out-of-band)
+payintelli_enabled  = true
+razorpay_enabled    = false
+payintelli_base_url = "https://checkout-api-dev.payintelli.com"

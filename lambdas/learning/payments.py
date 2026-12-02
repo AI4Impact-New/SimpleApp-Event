@@ -107,6 +107,7 @@ def payintelli_credentials():
             'api_key': os.environ.get('PAYINTELLI_API_KEY', ''),
             'client_id': os.environ.get('PAYINTELLI_CLIENT_ID', ''),
             'webhook_secret': os.environ.get('PAYINTELLI_WEBHOOK_SECRET', ''),
+            'webhook_api_key': os.environ.get('PAYINTELLI_WEBHOOK_API_KEY', ''),
             'environment': os.environ.get('PAYINTELLI_ENVIRONMENT', 'development'),
             'test_buyer_emails': [e.strip() for e in raw_emails.split(',') if e.strip()],
         }
@@ -123,6 +124,7 @@ def payintelli_credentials():
         'api_key': api_key,
         'client_id': client_id,
         'webhook_secret': str(value.get('webhook_secret') or ''),
+        'webhook_api_key': str(value.get('webhook_api_key') or '').strip(),
         'environment': str(value.get('environment') or ('production' if mode == 'live' else 'development')),
         'test_buyer_emails': value.get('test_buyer_emails') or [],
     }
@@ -736,6 +738,11 @@ def payintelli_webhook(event):
     if len(raw) > 200000:
         raise ApiError(413, 'Webhook too large')
     headers = {k.lower(): v for k, v in (event.get('headers') or {}).items()}
+    webhook_api_key = str(config.get('webhook_api_key') or '').strip()
+    if webhook_api_key:
+        supplied_api_key = str(headers.get('pi-api-key', '')).strip()
+        if not supplied_api_key or not hmac.compare_digest(webhook_api_key, supplied_api_key):
+            raise ApiError(401, 'Invalid webhook API key')
     supplied = str(headers.get('pi-signature', '')).strip()
     expected = 'sha256=' + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     if not supplied.startswith('sha256=') or len(supplied) != 71 or not hmac.compare_digest(expected, supplied.lower()):

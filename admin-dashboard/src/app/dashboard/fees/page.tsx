@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
+import Link from "next/link";
 import { Select } from '@/components/ui/Select';
 import { billing, money, Price, Order } from "@/services/billing";
 import { errorMessage } from "@/services/learning";
@@ -21,7 +22,8 @@ export default function Fees() {
     ]);
     setPrices(p);
     setOrders(o);
-    setCourse((v) => v || p[0]?.id || "");
+    // Payment links need a published course; drafts are listed only for pricing.
+    setCourse((v) => v || p.find((x) => x.status !== "draft")?.id || "");
   }
   useEffect(() => {
     void load().catch((e) => setError(errorMessage(e)));
@@ -43,8 +45,9 @@ export default function Fees() {
       <header>
         <h1 className="text-2xl font-bold">Fees & payment links</h1>
         <p className="mt-2 text-sm text-gray-600">
-          Edit marked prices and discounts. Existing orders keep their original
-          quoted amounts.
+          Edit marked prices and discounts, including for draft courses before
+          they go live. You can also set the price on each course&apos;s edit
+          form. Existing orders keep their original quoted amounts.
         </p>
       </header>
       <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
@@ -90,7 +93,19 @@ export default function Fees() {
             }}
             className="rounded-xl border bg-white p-5 space-y-3"
           >
-            <h2 className="font-semibold">{p.title}</h2>
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="font-semibold">
+                {p.title}
+                {p.status === "draft" && (
+                  <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 align-middle text-xs font-medium text-gray-700">
+                    Draft
+                  </span>
+                )}
+              </h2>
+              <Link href={`/dashboard/courses/${p.id}/edit`} className="shrink-0 text-sm text-primary-700 underline">
+                Edit course
+              </Link>
+            </div>
             <div className="grid grid-cols-2 gap-4">
               <label className="text-sm">
                 Marked price (INR)
@@ -170,7 +185,7 @@ export default function Fees() {
               value={course}
               onChange={(e) => setCourse(e.target.value)}
             >
-              {prices.map((p) => (
+              {prices.filter((p) => p.status !== "draft").map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}
                 </option>

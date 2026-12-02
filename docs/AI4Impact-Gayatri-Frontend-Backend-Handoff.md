@@ -98,3 +98,17 @@ curl --fail-with-body "$API/learning/courses/$COURSE_ID/content/$RESOURCE_ID" \
 Student Amplify is a manual-upload app, not Git-connected. AWS permissions alone do not create a Git rebuild button. From a clean approved checkout, build `mobile-app` and use `scripts/deploy_student_portal.py --profile <your AWS profile> --region ap-south-1 --app-id d26ztc5gxt79re --wait`. The last student release is a separate deployment from this backend release.
 
 Unpublished uploads currently have no automatic cleanup job. Retention/cleanup and storage monitoring are a separate operational follow-up. Do not add a blanket S3 expiry rule over published course content.
+
+
+## Programme+ payment policy (CEO confirmation, 1 December 2026)
+
+Programme+ requires a separate captured, server-verified payment. Course enrolment alone does not unlock credits, bookings or career services. The production default is `PROGRAMME_REQUIRE_PAID=true`; Terraform explicitly preserves that setting. The historical included-access mode remains only for compatibility testing unless a later business decision changes it.
+
+- Use the existing `POST /billing/orders` checkout flow with `{"course_id":"<enrolled course UUID>","product_type":"programme_plus","request_id":"<stable retry UUID>","provider":"razorpay"}`. The server sets the amount. Never send a price or mark the add-on paid from frontend state.
+- Complete the existing `/billing/orders/{id}/checkout`, `/verify` and `/reconcile` flow. Only captured and verified payment grants access. Pending, authorized, failed or cancelled attempts do not.
+- `GET /programme/courses/{id}/entitlement` returns HTTP 403 before payment. Show the Programme+ purchase action, not a free enrolment workaround. A legacy active entitlement without a matching verified purchase also returns 403.
+- After success, refetch purchases, entitlement and Programme data. A first paid purchase includes five handholding credits. Existing greater staff-approved balances are preserved. Duplicate callbacks must not replenish consumed credits or undo an administrator's suspension.
+- Full refund removes add-on access while preserving the course enrolment. Partial refunds retain access while a paid amount remains, subject to administrator suspension or expiry.
+- Assigned educators and Admins keep staff workspace access independently of buying the student add-on. AI credits remain non-functional until the external AI integration is enabled.
+
+A new actual card/UPI purchase and settlement were not part of the demo readiness sweep. Gateway failure UI uses controlled browser simulations; captured fulfilment and refund tests use isolated PostgreSQL.

@@ -124,7 +124,7 @@ def handler(event, context):
         elif path=="/admin/staff/actions" and method=='POST':result=staff.account_action(actor,body)
         elif path=="/admin/marketing/interests" and method=="GET": result=enquiries.student_interests(actor)
         elif path=="/billing/catalog" and method=="GET": result=billing.catalog(actor)
-        elif path=="/admin/billing/courses" and method=="GET": result=billing.catalog(actor)
+        elif path=="/admin/billing/courses" and method=="GET": result=billing.admin_catalog(actor)
         elif len(parts)==4 and parts[:3]==['admin','billing','courses'] and method=='PUT': result=billing.set_price(actor,parts[3],body)
         elif parts[:3]==['admin','billing','ledger']:
             from learning import fee_ledger

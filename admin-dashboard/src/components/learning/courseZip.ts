@@ -24,7 +24,8 @@ const KINDS: [RegExp, MaterialKind][] = [
 const JUNK = /(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(\/|$)|(^|\/)\.[^/]+$/;
 
 let seq = 0;
-const uid = () => `d${++seq}`;
+// File IDs double as server-side import file IDs, so they must be UUIDs.
+const uid = () => typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `00000000-0000-4000-8000-${(++seq).toString(16).padStart(12, '0')}`;
 const base = (name: string) => name.split('/').pop() || name;
 const stem = (name: string) => base(name).replace(/\.[^.]+$/, '');
 const order = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
@@ -129,4 +130,61 @@ export async function readCourseZip(file: File) {
     if (!entry.getData) throw new Error('This file cannot be read from the ZIP.');
     return entry.getData(new zip.BlobWriter());
   } };
+}
+
+// Publish limits enforced by the content-import API.
+export const IMPORT_LIMITS = { files: 40, modules: 40, lecturesPerModule: 40, videoBytes: 2 * 1024 ** 3, resourceBytes: 100 * 1024 ** 2, text: 255 };
+const BAD_NAME = /[/\\\u0000-\u001f]/;
+const MP4 = /\.mp4$/i;
+
+export const draftFiles = (draft: CourseDraft): DraftMaterial[] => draft.modules.flatMap(m => [
+  ...m.materials, ...m.lectures.flatMap(l => [...(l.video ? [l.video] : []), ...l.materials]),
+]);
+
+/** Reasons the reviewed draft cannot be published as-is; empty when it is ready. */
+export function publishProblems(draft: CourseDraft): string[] {
+  const problems: string[] = [];
+  const files = draftFiles(draft);
+  if (!draft.modules.length) problems.push('Add at least one module.');
+  if (files.length > IMPORT_LIMITS.files) problems.push(`This import has ${files.length} files. Publish at most ${IMPORT_LIMITS.files} files at a time: split the ZIP or remove files.`);
+  if (draft.modules.length > IMPORT_LIMITS.modules) problems.push(`Publish at most ${IMPORT_LIMITS.modules} modules at a time.`);
+  for (const module of draft.modules) {
+    if (!module.title.trim()) problems.push('Every module needs a title.');
+    if (module.title.trim().length > IMPORT_LIMITS.text) problems.push(`Module "${module.title.slice(0, 40)}…" title is longer than ${IMPORT_LIMITS.text} characters.`);
+    if (module.lectures.length > IMPORT_LIMITS.lecturesPerModule) problems.push(`"${module.title}" has ${module.lectures.length} lectures. A module can have at most ${IMPORT_LIMITS.lecturesPerModule}.`);
+    if (module.materials.length > IMPORT_LIMITS.files) problems.push(`"${module.title}" has more than ${IMPORT_LIMITS.files} module resources.`);
+    if (!module.lectures.length && !module.materials.length) problems.push(`Module "${module.title}" is empty. Remove it.`);
+    for (const lecture of module.lectures) {
+      if (!lecture.title.trim()) problems.push(`A lecture in "${module.title}" needs a title.`);
+      if (lecture.title.trim().length > IMPORT_LIMITS.text) problems.push(`Lecture "${lecture.title.slice(0, 40)}…" title is longer than ${IMPORT_LIMITS.text} characters.`);
+      if (!lecture.video && !lecture.materials.length) problems.push(`"${lecture.title}" has no video or files. Remove it.`);
+      if (lecture.video && !MP4.test(lecture.video.name)) problems.push(`${lecture.video.name} is not an MP4. Convert it to MP4 or remove the lecture.`);
+      if (lecture.video && lecture.video.size > IMPORT_LIMITS.videoBytes) problems.push(`${lecture.video.name} is larger than 2 GB.`);
+    }
+    for (const file of [...module.materials, ...module.lectures.flatMap(l => l.materials)]) {
+      if (file.size > IMPORT_LIMITS.resourceBytes) problems.push(`${file.name} is larger than 100 MB.`);
+      if (file.size < 1) problems.push(`${file.name} is empty. Remove it.`);
+    }
+  }
+  for (const file of files) {
+    if (!file.name.trim() || file.name.length > IMPORT_LIMITS.text || BAD_NAME.test(file.name)) problems.push(`${file.name.slice(0, 60)} has an unsupported filename. Rename it in the ZIP (plain name, at most ${IMPORT_LIMITS.text} characters).`);
+    if (!Number.isSafeInteger(file.size)) problems.push(`${file.name} has an unknown size. Re-create the ZIP.`);
+  }
+  return [...new Set(problems)];
+}
+
+/** Server manifest from the reviewed draft. Durations are keyed by video file ID. */
+export function buildManifest(draft: CourseDraft, durations: Map<string, number>) {
+  const file = (item: DraftMaterial) => ({ id: item.id, name: item.name, size: item.size });
+  return {
+    modules: draft.modules.map(module => ({
+      title: module.title.trim(),
+      resources: module.materials.map(file),
+      lectures: module.lectures.map(lecture => ({
+        title: lecture.title.trim(),
+        video: lecture.video ? { ...file(lecture.video), duration_seconds: durations.get(lecture.video.id)! } : null,
+        resources: lecture.materials.map(file),
+      })),
+    })),
+  };
 }

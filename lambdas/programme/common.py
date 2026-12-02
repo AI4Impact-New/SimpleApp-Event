@@ -1,6 +1,7 @@
 """Validation, authorization, transactional quotas and audit helpers."""
 
 import json
+import os
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -89,20 +90,36 @@ def enrolled(cur, uid, cid):
         raise ApiError(403, "Active course enrollment required")
 
 
+def paid_required():
+    return os.environ.get("PROGRAMME_REQUIRE_PAID", "true").lower() == "true"
+
+
+def require_purchase(cur, uid, cid):
+    if not paid_required():
+        return
+    cur.execute("""SELECT 1 FROM payment_orders WHERE user_id=%s AND course_id=%s
+        AND course_title LIKE 'Programme+ · %%' AND status IN ('paid','partially_refunded')
+        AND provider_payment_id IS NOT NULL AND refunded_paise<total_paise LIMIT 1""", (uid, cid))
+    if not cur.fetchone():
+        raise ApiError(403, "A separate verified Programme+ payment is required")
+
+
 def member(cur, uid):
+    paid = """ AND e.active=true AND EXISTS (
+        SELECT 1 FROM payment_orders po WHERE po.user_id=r.user_id AND po.course_id=r.course_id
+        AND po.course_title LIKE 'Programme+ · %%' AND po.status IN ('paid','partially_refunded')
+        AND po.provider_payment_id IS NOT NULL AND po.refunded_paise<po.total_paise)""" if paid_required() else ""
     cur.execute(
         """SELECT 1 FROM course_registrations r JOIN courses c ON c.id=r.course_id LEFT JOIN programme_entitlements e ON e.course_id=r.course_id AND e.user_id=r.user_id
-     WHERE r.user_id=%s AND r.status IN ('registered','completed') AND c.status='published' AND c.archived=false AND coalesce(e.active,true)=true AND (e.expires_at IS NULL OR e.expires_at>now()) LIMIT 1""",
-        (uid,),
-    )
+        WHERE r.user_id=%s AND r.status IN ('registered','completed') AND c.status='published' AND c.archived=false
+        AND coalesce(e.active,true)=true AND (e.expires_at IS NULL OR e.expires_at>now())""" + paid + " LIMIT 1", (uid,))
     if not cur.fetchone():
-        raise ApiError(
-            403, "An active enrolled course with Programme access is required"
-        )
+        raise ApiError(403, "An active enrolled course with paid Programme+ access is required")
 
 
 def entitlement(cur, uid, cid):
     enrolled(cur, uid, cid)
+    require_purchase(cur, uid, cid)
     cur.execute(
         "INSERT INTO programme_entitlements(user_id,course_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",
         (uid, cid),

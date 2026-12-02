@@ -20,6 +20,14 @@ export function useLearningHome(courseId: string, enabled = true) {
   });
 }
 
+export function useCourseContent(courseId: string) {
+  return useQuery({
+    queryKey: ['learning', 'content', courseId],
+    queryFn: () => api.getCourseContent(courseId),
+    enabled: !!courseId,
+  });
+}
+
 export function useCourseExams(courseId: string) {
   return useQuery({
     queryKey: ['learning', 'exams', courseId],

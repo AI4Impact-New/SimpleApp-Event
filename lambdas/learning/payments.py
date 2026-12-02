@@ -411,6 +411,12 @@ def _payintelli_checkout(row, config):
     with get_db_cursor() as cur:
         cur.execute('SELECT *,now() AS server_now FROM payment_orders WHERE id=%s FOR UPDATE', (row['id'],))
         locked = cur.fetchone()
+        # Another checkout can claim the order between checkout() and this lock.
+        locked_provider = _order_provider(locked)
+        if locked_provider == 'razorpay':
+            raise ApiError(409, 'Order was already initiated with razorpay; create a new order to use payintelli')
+        if locked['mode'] != config['mode']:
+            raise ApiError(409, 'Order belongs to a different payment mode')
         if locked['status'] != 'pending':
             return response(locked, 'payintelli')
         if locked['expires_at'] <= locked['server_now']:
@@ -465,7 +471,8 @@ def checkout(actor, oid, as_admin=False, provider_name=None):
     selected_provider = resolve_provider(provider_name or existing_provider)
     config = payintelli_credentials() if selected_provider == 'payintelli' else credentials()
     if config['mode'] == 'test' and not allowed_test_buyer(row['buyer_email'], config): raise ApiError(403, 'This account is not authorized for test checkout')
-    if row['mode'] != config['mode']: raise ApiError(409, 'Order belongs to a different payment mode')
+    if row['mode'] != config['mode'] and (existing_provider or row.get('fee_account_id') or row['status'] != 'pending'):
+        raise ApiError(409, 'Order belongs to a different payment mode')
     if row['status'] != 'pending': return row
     with get_db_cursor() as cur:
         cur.execute('SELECT *,now() AS server_now FROM payment_orders WHERE id=%s FOR UPDATE', (row['id'],))
@@ -474,6 +481,11 @@ def checkout(actor, oid, as_admin=False, provider_name=None):
         locked_provider = _order_provider(locked)
         if locked_provider and locked_provider != selected_provider:
             raise ApiError(409, f'Order was already initiated with {locked_provider}; create a new order to use {selected_provider}')
+        if locked['mode'] != config['mode']:
+            if locked_provider or locked.get('fee_account_id'):
+                raise ApiError(409, 'Order belongs to a different payment mode')
+            cur.execute('UPDATE payment_orders SET mode=%s,updated_at=now() WHERE id=%s RETURNING *', (config['mode'], locked['id']))
+            locked = cur.fetchone()
         if locked.get('fee_account_id'):
             cur.execute("SELECT a.total_paise+coalesce(sum(e.amount_paise) FILTER (WHERE e.kind='fee_adjustment'),0)-coalesce(sum(e.amount_paise) FILTER (WHERE e.kind<>'fee_adjustment'),0) AS remaining FROM fee_accounts a LEFT JOIN fee_entries e ON e.account_id=a.id WHERE a.id=%s GROUP BY a.id", (locked['fee_account_id'],))
             balance = cur.fetchone()

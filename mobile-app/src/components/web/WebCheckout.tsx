@@ -130,8 +130,8 @@ function StatusCard(props: WebCheckoutProps & { order: DemoOrder }) {
         ? order.demo
           ? { title: 'Complete the demo payment', text: 'Historical demo order. No money is collected and no course access is granted.' }
           : isProgramme
-            ? { title: 'Complete your payment', text: 'Pay securely to unlock Programme+ features for your course. Already charged? Check the payment status instead of paying again.' }
-            : { title: 'Complete your payment', text: 'Pay securely to unlock the course. Already charged? Check the payment status instead of paying again.' }
+            ? { title: 'Complete your payment', text: 'Pay securely to unlock Programme+ features for your course.' }
+            : { title: 'Complete your payment', text: 'Pay securely to unlock the course.' }
         : order.status === 'demo_completed'
           ? { title: 'Demo payment completed', text: 'No money was collected for this demo order.' }
           : order.status === 'cancelled'
@@ -163,8 +163,8 @@ function StatusCard(props: WebCheckoutProps & { order: DemoOrder }) {
 
 function PaymentProblem({ failure, message }: { failure: PaymentFailureDiagnosis | null; message: string }) {
   const tips = failure
-    ? [failure.suggestion, 'UPI (Google Pay, PhonePe, Paytm) usually has the highest success rate.', 'If your bank debited money, use Check payment status before paying again.']
-    : ['If your bank debited money, use Check payment status before paying again.'];
+    ? [failure.suggestion, 'UPI (Google Pay, PhonePe, Paytm) usually has the highest success rate.', 'If your bank debited money, refresh this page before paying again.']
+    : ['If your bank debited money, refresh this page before paying again.'];
   return (
     <View style={styles.problem} accessibilityRole="alert">
       <View style={styles.problemHead}>
@@ -191,8 +191,9 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
   const { order, pending } = props;
   const canRazorpay = canPayWithProvider(order, 'razorpay');
   const canPayIntelli = canPayWithProvider(order, 'payintelli') && !!props.onPayPayIntelli;
-  const razorpayLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via Razorpay · TEST' : 'Pay securely via Razorpay';
-  const payIntelliLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via PayIntelli · TEST' : 'Pay securely via PayIntelli';
+  // Gateway is chosen by the backend, so the label never names a provider.
+  const onPay = canPayIntelli ? props.onPayPayIntelli : canRazorpay ? props.onPay : undefined;
+  const payLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Complete Payment · TEST' : 'Complete Payment';
   return (
     <View style={[styles.card, props.wide && styles.aside]}>
       <View style={[styles.cardPad, { gap: 14 }]}>
@@ -208,28 +209,8 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
         </View>
         <Text style={styles.footnote}>{order.demo ? 'No tax is calculated on demo orders.' : 'Displayed total is the amount payable. Receipt is not a GST tax invoice.'}</Text>
 
-        {pending && !order.demo ? (
-          <View style={{ gap: 10 }}>
-            {canPayIntelli && props.onPayPayIntelli ? (
-              <Button
-                label={payIntelliLabel}
-                leadingIcon="card-outline"
-                onPress={props.onPayPayIntelli}
-                busy={props.paying}
-                block
-              />
-            ) : null}
-            {canRazorpay ? (
-              <Button
-                label={razorpayLabel}
-                leadingIcon="lock-closed"
-                variant={canPayIntelli ? 'outline' : undefined}
-                onPress={props.onPay}
-                disabled={props.paying}
-                block
-              />
-            ) : null}
-          </View>
+        {pending && !order.demo && onPay ? (
+          <Button label={payLabel} leadingIcon="lock-closed" onPress={onPay} busy={props.paying} block />
         ) : null}
         {pending && order.demo ? (
           <View style={{ gap: 10 }}>
@@ -239,17 +220,16 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
         ) : null}
       </View>
 
-      <View style={styles.links}>
-        {!order.demo && order.status === 'pending' ? (
-          <LinkAction icon="refresh" label="Check payment status" onPress={props.onCheckStatus} disabled={props.paying} />
-        ) : null}
-        <LinkAction
-          icon="document-text-outline"
-          label={order.demo ? 'Download demo invoice (PDF)' : 'Download order receipt (PDF)'}
-          onPress={props.onDownload}
-          busy={props.downloading}
-        />
-      </View>
+      {pending ? null : (
+        <View style={styles.links}>
+          <LinkAction
+            icon="document-text-outline"
+            label={order.demo ? 'Download demo invoice (PDF)' : 'Download order receipt (PDF)'}
+            onPress={props.onDownload}
+            busy={props.downloading}
+          />
+        </View>
+      )}
 
       {order.demo || order.notice ? (
         <View style={styles.notice}>

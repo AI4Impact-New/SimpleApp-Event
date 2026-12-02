@@ -3,19 +3,30 @@
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useCreateCourse } from '@/hooks/useCourses';
-import { CourseForm } from '@/components/CourseForm';
+import { CourseForm, CoursePricing } from '@/components/CourseForm';
+import { billing } from '@/services/billing';
+import { errorMessage } from '@/services/learning';
 import { ArrowLeft } from 'lucide-react';
 
 export default function CourseNewPage() {
   const router = useRouter();
   const createCourse = useCreateCourse();
 
-  const handleSubmit = async (data: Parameters<typeof CourseForm>[0]['initial']) => {
+  const handleSubmit = async (data: Parameters<typeof CourseForm>[0]['initial'], pricing: CoursePricing | null) => {
     if (!data) return;
     const result = await createCourse.mutateAsync(data as any);
     const id = result?.id;
-    if (id) router.push(`/dashboard/courses/${id}`);
-    else router.push('/dashboard/courses');
+    if (!id) { router.push('/dashboard/courses'); return; }
+    if (pricing) {
+      try {
+        await billing.price(id, pricing.marked_price_paise, String(pricing.discount_percentage));
+      } catch (error) {
+        // The course exists now; send staff to its edit page (not back here, which would create a duplicate).
+        router.push(`/dashboard/courses/${id}/edit?price_error=${encodeURIComponent(errorMessage(error))}`);
+        return;
+      }
+    }
+    router.push(`/dashboard/courses/${id}`);
   };
 
   return (

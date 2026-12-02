@@ -13,7 +13,7 @@ variable "razorpay_enabled" {
 }
 variable "payintelli_enabled" {
   type    = bool
-  default = false
+  default = true
 }
 variable "payintelli_base_url" {
   type    = string

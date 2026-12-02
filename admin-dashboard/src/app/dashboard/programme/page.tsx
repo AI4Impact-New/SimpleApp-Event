@@ -444,6 +444,7 @@ export default function ProgrammeWorkspace() {
   const choose = (next: string) => {
     ++generation.current;
     setTab(next);
+    setLoading(true);
     setSearch("");
     setEditorOpen(false);
     setRows([]);

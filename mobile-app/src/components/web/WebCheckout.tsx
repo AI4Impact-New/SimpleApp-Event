@@ -189,10 +189,10 @@ function PaymentProblem({ failure, message }: { failure: PaymentFailureDiagnosis
 
 function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean }) {
   const { order, pending } = props;
-  const locked = lockedOrderProvider(order);
   const canRazorpay = canPayWithProvider(order, 'razorpay');
   const canPayIntelli = canPayWithProvider(order, 'payintelli') && !!props.onPayPayIntelli;
-  const payLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely · TEST' : 'Pay securely';
+  const razorpayLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via Razorpay · TEST' : 'Pay securely via Razorpay';
+  const payIntelliLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via PayIntelli · TEST' : 'Pay securely via PayIntelli';
   return (
     <View style={[styles.card, props.wide && styles.aside]}>
       <View style={[styles.cardPad, { gap: 14 }]}>
@@ -210,15 +210,21 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
 
         {pending && !order.demo ? (
           <View style={{ gap: 10 }}>
-            {canRazorpay ? (
-              <Button label={payLabel} leadingIcon="lock-closed" onPress={props.onPay} busy={props.paying} block />
-            ) : null}
             {canPayIntelli && props.onPayPayIntelli ? (
               <Button
-                label={props.paying ? 'Opening secure checkout…' : (order.mode === 'test' ? 'Pay with PayIntelli · TEST' : 'Pay with PayIntelli')}
+                label={payIntelliLabel}
                 leadingIcon="card-outline"
-                variant={(!locked && order.available_providers?.includes('razorpay')) ? 'outline' : undefined}
                 onPress={props.onPayPayIntelli}
+                busy={props.paying}
+                block
+              />
+            ) : null}
+            {canRazorpay ? (
+              <Button
+                label={razorpayLabel}
+                leadingIcon="lock-closed"
+                variant={canPayIntelli ? 'outline' : undefined}
+                onPress={props.onPay}
                 disabled={props.paying}
                 block
               />

@@ -1,6 +1,6 @@
 // Programme+ registration checkout connected to Razorpay add-on orders.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, ScrollView, Pressable, StyleSheet, Platform, Linking, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Platform, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { SafeAreaView } from '@/components/SafeAreaView';
@@ -128,11 +128,6 @@ export function ProgrammePlusCheckoutScreen({
       });
       requestIdRef.current = null;
       setActiveOrder(created);
-
-      if (Platform.OS !== 'web' && selectedProvider !== 'payintelli') {
-        await Linking.openURL(created.checkout_url);
-        return;
-      }
 
       const prepared = selectedProvider === 'payintelli' && !created.payintelli
         ? await api.preparePayment(created.id, 'payintelli')
@@ -278,7 +273,7 @@ export function ProgrammePlusCheckoutScreen({
 
       <View style={styles.card}>
         <View style={styles.spread}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.planTitle}>Programme+</Text>
             <Text style={styles.muted}>Optional career layer · add-on to your course</Text>
           </View>
@@ -377,6 +372,34 @@ export function ProgrammePlusCheckoutScreen({
             <Text style={styles.checkText}>I understand Programme+ is an optional add-on and agree to the programme terms.</Text>
           </Pressable>
 
+          {canPayWithProvider(order, 'payintelli') ? (
+            <Pressable
+              onPress={() => void handlePay('payintelli')}
+              disabled={!canPay}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canPay, busy: paying }}
+              style={(s: PressState) => [
+                styles.payBtn,
+                canPay && styles.payBtnActive,
+                canPay && (s.hovered || s.pressed) && styles.payBtnHover,
+                fitButton,
+              ]}
+            >
+              {paying ? (
+                <ActivityIndicator size="small" color={colors.white} />
+              ) : (
+                <Ionicons name="card-outline" size={16} color={canPay ? colors.white : palette.slate500} />
+              )}
+              <Text style={[styles.payText, canPay && styles.payTextActive]}>
+                {paying
+                  ? 'Opening secure checkout…'
+                  : order?.mode === 'test'
+                    ? 'Pay securely via PayIntelli · TEST'
+                    : 'Pay securely via PayIntelli'}
+              </Text>
+            </Pressable>
+          ) : null}
+
           {canPayWithProvider(order, 'razorpay') && (
           <Pressable
             onPress={() => void handlePay('razorpay')}
@@ -384,41 +407,30 @@ export function ProgrammePlusCheckoutScreen({
             accessibilityRole="button"
             accessibilityState={{ disabled: !canPay, busy: paying }}
             style={(s: PressState) => [
-              styles.payBtn,
-              canPay && styles.payBtnActive,
-              canPay && (s.hovered || s.pressed) && styles.payBtnHover,
+              canPayWithProvider(order, 'payintelli')
+                ? styles.secondaryBtn
+                : [
+                    styles.payBtn,
+                    canPay && styles.payBtnActive,
+                    canPay && (s.hovered || s.pressed) && styles.payBtnHover,
+                  ],
               fitButton,
             ]}
           >
             {paying ? (
-              <ActivityIndicator size="small" color={colors.white} />
+              <ActivityIndicator size="small" color={canPayWithProvider(order, 'payintelli') ? palette.teal700 : colors.white} />
             ) : (
-              <Ionicons name="lock-closed" size={16} color={canPay ? colors.white : palette.slate500} />
+              <Ionicons name="lock-closed" size={16} color={canPayWithProvider(order, 'payintelli') ? (canPay ? palette.teal700 : palette.slate400) : (canPay ? colors.white : palette.slate500)} />
             )}
-            <Text style={[styles.payText, canPay && styles.payTextActive]}>
+            <Text style={canPayWithProvider(order, 'payintelli') ? [styles.secondaryBtnText, !canPay && { color: palette.slate400 }] : [styles.payText, canPay && styles.payTextActive]}>
               {paying
                 ? 'Opening secure checkout…'
                 : order?.mode === 'test'
-                  ? `Pay ${displayPrice} · TEST`
-                  : `Pay ${displayPrice}`}
+                  ? 'Pay securely via Razorpay · TEST'
+                  : 'Pay securely via Razorpay'}
             </Text>
           </Pressable>
           )}
-
-          {(!lockedOrderProvider(order) || lockedOrderProvider(order) === 'payintelli') && (order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? (
-            <Pressable
-              onPress={() => void handlePay('payintelli')}
-              disabled={!canPay}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canPay, busy: paying }}
-              style={[styles.secondaryBtn, fitButton]}
-            >
-              <Ionicons name="card-outline" size={16} color={canPay ? palette.teal700 : palette.slate400} />
-              <Text style={[styles.secondaryBtnText, !canPay && { color: palette.slate400 }]}>
-                {order?.mode === 'test' ? `Pay with PayIntelli (${displayPrice}) · TEST` : `Pay with PayIntelli (${displayPrice})`}
-              </Text>
-            </Pressable>
-          ) : null}
 
           {order && order.status === 'pending' ? (
             <Pressable
@@ -492,7 +504,7 @@ const styles = StyleSheet.create({
   divider: { height: 1, backgroundColor: palette.slate150 },
   list: { gap: 10 },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  listText: { ...text, fontSize: 14, color: palette.navy850 },
+  listText: { ...text, flex: 1, flexShrink: 1, fontSize: 14, color: palette.navy850 },
   link: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
   linkText: { ...text, fontSize: 13, fontWeight: '500', color: palette.teal700 },
   totalLabel: { ...text, fontSize: 15, fontWeight: '600', color: palette.navy850 },
@@ -504,8 +516,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    height: 48,
+    minHeight: 48,
     paddingHorizontal: 20,
+    paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: palette.slate150,
   },
@@ -515,21 +528,22 @@ const styles = StyleSheet.create({
   payBtnHover: {
     backgroundColor: palette.teal700,
   },
-  payText: { ...text, fontSize: 15, fontWeight: '600', color: palette.slate500 },
+  payText: { ...text, flexShrink: 1, textAlign: 'center', fontSize: 15, fontWeight: '600', color: palette.slate500 },
   payTextActive: { color: colors.white },
   secondaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    height: 48,
+    minHeight: 48,
     paddingHorizontal: 18,
+    paddingVertical: 12,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: palette.teal600,
     backgroundColor: colors.backgroundCard,
   },
-  secondaryBtnText: { ...text, fontSize: 14, fontWeight: '600', color: palette.teal700 },
+  secondaryBtnText: { ...text, flexShrink: 1, textAlign: 'center', fontSize: 14, fontWeight: '600', color: palette.teal700 },
   note: { ...text, fontSize: 12, lineHeight: 18, color: palette.slate500, textAlign: 'center' },
   errorBanner: {
     flexDirection: 'row',

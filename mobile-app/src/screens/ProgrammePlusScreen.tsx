@@ -32,7 +32,7 @@ export function ProgrammePlusScreen({ onRegister }: { onRegister: () => void }) 
   const content = (
     <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, wide && styles.contentWide]} showsVerticalScrollIndicator={false}>
       <View style={[styles.hero, !wide && styles.heroNarrow]}>
-        <View style={styles.heroMain}>
+        <View style={[styles.heroMain, !wide && styles.heroMainNarrow]}>
           <View style={styles.eyebrowRow}>
             <Ionicons name="sparkles-outline" size={16} color={palette.amber500} />
             <Text style={styles.eyebrow}>Optional career layer</Text>
@@ -73,14 +73,18 @@ export function ProgrammePlusScreen({ onRegister }: { onRegister: () => void }) 
             <Ionicons name="open-outline" size={14} color={palette.slate600} />
           </Pressable>
         </View>
-        <View style={styles.grid}>
+        <View style={[styles.grid, cols === 1 && styles.gridColumn]}>
           {PROGRAMME_PLUS_MODULES.map((m) => (
             <Pressable
               key={m.title}
               onPress={openProgrammePlusSite}
               accessibilityRole="link"
               accessibilityLabel={`${m.title}. ${m.body} View more on the website.`}
-              style={(s: PressState) => [styles.module, { width: cardWidth }, (s.hovered || s.pressed) && styles.moduleHover]}
+              style={(s: PressState) => [
+                styles.module,
+                cols > 1 ? { width: cardWidth } : styles.moduleFull,
+                (s.hovered || s.pressed) && styles.moduleHover,
+              ]}
             >
               <View style={styles.moduleIcon}>
                 <Ionicons name={m.icon} size={20} color={palette.navy850} />
@@ -120,8 +124,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 28,
   },
-  heroNarrow: { padding: 24, gap: 24 },
+  heroNarrow: { flexDirection: 'column', alignItems: 'stretch', padding: 24, gap: 24 },
   heroMain: { flexGrow: 1, flexShrink: 1, flexBasis: 320, maxWidth: 640, gap: 14 },
+  heroMainNarrow: { flexBasis: 'auto', flexGrow: 0, maxWidth: undefined },
   eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   eyebrow: { fontFamily: web ? fonts.mono : undefined, fontSize: 12, letterSpacing: 3, textTransform: 'uppercase', color: palette.amber500 },
   heroTitle: { ...display, fontSize: 32, lineHeight: 38, fontWeight: '700', letterSpacing: -0.6, color: palette.textOnDark },
@@ -137,10 +142,12 @@ const styles = StyleSheet.create({
 
   section: { gap: 20 },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 },
-  h2: { ...display, fontSize: 22, lineHeight: 26, fontWeight: '700', letterSpacing: -0.44, color: palette.navy850 },
+  h2: { ...display, flexShrink: 1, fontSize: 22, lineHeight: 26, fontWeight: '700', letterSpacing: -0.44, color: palette.navy850 },
   textLink: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   textLinkText: { ...text, fontSize: 13, fontWeight: '500', color: palette.slate600 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
+  gridColumn: { flexDirection: 'column', flexWrap: 'nowrap' },
+  moduleFull: { width: '100%' },
 
   module: {
     flexDirection: 'row',

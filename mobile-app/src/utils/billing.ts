@@ -39,6 +39,7 @@ export function canPayWithProvider(
 ): boolean {
   const locked = lockedOrderProvider(order);
   if (locked && locked !== provider) return false;
+  if (provider === 'payintelli' && process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') return true;
   if (order?.available_providers) return order.available_providers.includes(provider);
   return provider === 'razorpay';
 }

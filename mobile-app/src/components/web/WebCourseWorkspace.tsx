@@ -7,11 +7,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { EmptyState, Skeleton, StateCard, useShimmer } from '@/components/web/states';
 import { useWebLayout } from '@/hooks/useWebLayout';
 import { Spinner } from '@/components/web/Spinner';
-import type { Completion, Exam, LearningClass } from '@/types/learning';
+import type { Completion, CourseContent, CourseResource, Exam, LearningClass } from '@/types/learning';
 import type { Course } from '@/types/course';
 import { colors, fonts, palette } from '@/theme/colors';
 import { formatDuration, formatLocalDate, formatLocalTimeRange } from '@/utils/datetime';
-import { lectureAccess, REQUIREMENT_LABELS } from '@/utils/learning';
+import { formatBytes, groupCurriculum, lectureAccess, REQUIREMENT_LABELS } from '@/utils/learning';
 
 type PressState = { pressed: boolean; hovered?: boolean };
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -44,6 +44,12 @@ export interface WebCourseWorkspaceProps {
   course: Course;
   classes: LearningClass[];
   completion: Completion;
+  /** Imported module outline; empty or missing renders the flat lecture list. */
+  content?: CourseContent | null;
+  contentError?: boolean;
+  onRetryContent?: () => void;
+  openingResource?: string | null;
+  onOpenResource?: (resource: CourseResource) => void;
   exams: { list: Exam[]; loading: boolean; error: string | null; retry: () => void };
   hasCertificate: boolean;
   issuing: boolean;
@@ -131,6 +137,8 @@ export function WebCourseWorkspace(props: WebCourseWorkspaceProps) {
 
   let content: React.ReactNode;
   if (tab === 'overview') {
+    const curriculum = groupCurriculum(recorded, props.content);
+    const files = { opening: props.openingResource ?? null, onOpen: props.onOpenResource ?? (() => undefined) };
     content = (
       <>
         <Stats completion={completion} recorded={recorded} live={live} wide={wide} />
@@ -139,24 +147,87 @@ export function WebCourseWorkspace(props: WebCourseWorkspaceProps) {
             <Text style={styles.h2}>Curriculum</Text>
             {recorded.length ? <Text style={styles.sectionNote}>Recordings stay open for {accessDays} days after release</Text> : null}
           </View>
-          {recorded.length ? (
+          {props.contentError ? (
+            <View style={styles.contentNote}>
+              <Text style={styles.rowSub}>Course files could not be loaded.</Text>
+              {props.onRetryContent ? (
+                <Pressable onPress={props.onRetryContent} accessibilityRole="button">
+                  {(s: PressState) => <Text style={[styles.retry, s.hovered && { textDecorationLine: 'underline' }]}>Retry</Text>}
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+          {curriculum.modules.map((module, index) => {
+            const done = module.lectures.filter((c) => c.completed).length;
+            return (
+              <View key={module.key} style={styles.card} accessibilityLabel={`Module ${index + 1}: ${module.title}`}>
+                <View style={styles.groupHead}>
+                  <Text style={styles.groupIdx}>{String(index + 1).padStart(2, '0')}</Text>
+                  <Text style={styles.groupTitle}>{module.title}</Text>
+                  {module.lectures.length ? (
+                    <Text style={styles.groupSummary}>
+                      {done === module.lectures.length ? 'Completed' : `${done} of ${module.lectures.length} done`}
+                    </Text>
+                  ) : null}
+                </View>
+                {module.resources.length ? (
+                  <View style={[styles.fileRow, module.entries.length > 0 && styles.rowDivider]}>
+                    <Text style={styles.fileLabel}>Module resources</Text>
+                    <ResourceChips resources={module.resources} {...files} />
+                  </View>
+                ) : null}
+                {module.entries.map((entry, i) => {
+                  const last = i === module.entries.length - 1;
+                  if (entry.kind === 'lecture') {
+                    return (
+                      <View key={entry.key} style={!last && styles.rowDivider}>
+                        <LectureRow lecture={entry.lecture} last wide={wide} onPress={() => props.onPlayLecture(entry.lecture)} />
+                        {entry.resources.length ? (
+                          <View style={styles.lectureFiles}>
+                            <ResourceChips resources={entry.resources} {...files} />
+                          </View>
+                        ) : null}
+                      </View>
+                    );
+                  }
+                  return (
+                    <View key={entry.key} style={[styles.row, styles.resourceLesson, !last && styles.rowDivider]}>
+                      <View style={[styles.rowIcon, { backgroundColor: '#ffffff', borderColor: line }]}>
+                        <Ionicons name="folder-open-outline" size={14} color={body} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
+                        <View>
+                          <Text style={styles.rowTitle} numberOfLines={2}>{entry.title}</Text>
+                          <Text style={styles.rowSub}>Resources</Text>
+                        </View>
+                        <ResourceChips resources={entry.resources} {...files} />
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            );
+          })}
+          {curriculum.ungrouped.length ? (
             <View style={styles.card}>
               <View style={styles.groupHead}>
-                <Text style={styles.groupIdx}>{String(recorded.length).padStart(2, '0')}</Text>
-                <Text style={styles.groupTitle}>Recorded lectures</Text>
+                <Text style={styles.groupIdx}>{String(curriculum.ungrouped.length).padStart(2, '0')}</Text>
+                <Text style={styles.groupTitle}>{curriculum.modules.length ? 'More lectures' : 'Recorded lectures'}</Text>
                 <Text style={styles.groupSummary}>
-                  {completion.recorded_completed === recorded.length && recorded.length > 0
-                    ? 'Completed'
-                    : `${completion.recorded_completed} of ${recorded.length} done`}
+                  {(() => {
+                    const done = curriculum.ungrouped.filter((c) => c.completed).length;
+                    return done === curriculum.ungrouped.length ? 'Completed' : `${done} of ${curriculum.ungrouped.length} done`;
+                  })()}
                 </Text>
               </View>
-              {recorded.map((c, i) => (
-                <LectureRow key={c.id} lecture={c} last={i === recorded.length - 1} wide={wide} onPress={() => props.onPlayLecture(c)} />
+              {curriculum.ungrouped.map((c, i) => (
+                <LectureRow key={c.id} lecture={c} last={i === curriculum.ungrouped.length - 1} wide={wide} onPress={() => props.onPlayLecture(c)} />
               ))}
             </View>
-          ) : (
+          ) : null}
+          {!curriculum.modules.length && !curriculum.ungrouped.length ? (
             <EmptyState icon="play-outline" title="No recorded lectures yet" body="Recordings appear here after each session is published." />
-          )}
+          ) : null}
         </View>
       </>
     );
@@ -386,6 +457,35 @@ function LectureRow({ lecture, last, wide, onPress }: { lecture: LearningClass; 
       ) : null}
       <Text style={styles.rowDur}>{duration > 0 ? formatDuration(duration) : ''}</Text>
     </Pressable>
+  );
+}
+
+function ResourceChips({
+  resources,
+  opening,
+  onOpen,
+}: {
+  resources: CourseResource[];
+  opening: string | null;
+  onOpen: (resource: CourseResource) => void;
+}) {
+  return (
+    <View style={styles.chipsWrap}>
+      {resources.map((r) => (
+        <Pressable
+          key={r.id}
+          onPress={() => onOpen(r)}
+          disabled={opening === r.id}
+          accessibilityRole="button"
+          accessibilityLabel={`Download ${r.filename}`}
+          style={(s: PressState) => [styles.fileChip, s.hovered && styles.fileChipHover]}
+        >
+          {opening === r.id ? <Spinner size={12} track={line} head={colors.primary} /> : <Ionicons name="download-outline" size={13} color={colors.primary} />}
+          <Text style={styles.fileName} numberOfLines={1}>{r.filename}</Text>
+          <Text style={styles.fileSize}>{formatBytes(Number(r.size_bytes))}</Text>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 
@@ -671,6 +771,17 @@ const styles = StyleSheet.create({
   groupSummary: { ...text, fontSize: 13, color: muted },
   row: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 14, paddingHorizontal: 24, backgroundColor: '#ffffff' },
   rowDivider: { borderBottomWidth: 1, borderBottomColor: lineSoft },
+  contentNote: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  retry: { ...text, fontSize: 13, fontWeight: '600', color: colors.primary },
+  fileRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 24 },
+  fileLabel: { ...text, fontSize: 12, fontWeight: '600', color: muted },
+  lectureFiles: { paddingLeft: 68, paddingRight: 24, paddingBottom: 14, marginTop: -6 },
+  resourceLesson: { alignItems: 'flex-start' },
+  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  fileChip: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%', paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: line, backgroundColor: '#ffffff' },
+  fileChipHover: { borderColor: colors.primary, backgroundColor: palette.slate50 },
+  fileName: { ...text, flexShrink: 1, fontSize: 12, color: ink },
+  fileSize: { ...text, fontSize: 11, color: muted },
   rowHover: { backgroundColor: palette.slate50 },
   rowIcon: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   rowTitle: { ...text, fontSize: 14, fontWeight: '500', color: ink },

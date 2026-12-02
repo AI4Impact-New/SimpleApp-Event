@@ -484,7 +484,7 @@ def checkout(actor, oid, as_admin=False, provider_name=None):
         if locked['mode'] != config['mode']:
             if locked_provider or locked.get('fee_account_id'):
                 raise ApiError(409, 'Order belongs to a different payment mode')
-            cur.execute('UPDATE payment_orders SET mode=%s,updated_at=now() WHERE id=%s RETURNING *', (config['mode'], locked['id']))
+            cur.execute('UPDATE payment_orders SET mode=%s,updated_at=now() WHERE id=%s RETURNING *, now() AS server_now', (config['mode'], locked['id']))
             locked = cur.fetchone()
         if locked.get('fee_account_id'):
             cur.execute("SELECT a.total_paise+coalesce(sum(e.amount_paise) FILTER (WHERE e.kind='fee_adjustment'),0)-coalesce(sum(e.amount_paise) FILTER (WHERE e.kind<>'fee_adjustment'),0) AS remaining FROM fee_accounts a LEFT JOIN fee_entries e ON e.account_id=a.id WHERE a.id=%s GROUP BY a.id", (locked['fee_account_id'],))

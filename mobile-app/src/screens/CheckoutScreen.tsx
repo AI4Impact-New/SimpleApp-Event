@@ -28,6 +28,8 @@ import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from
 import { openPayIntelli } from '@/utils/payintelli';
 import { useQueryClient } from '@tanstack/react-query';
 import { downloadAndSharePdf } from '@/utils/sharePdf';
+import { useMyProfile } from '@/hooks/useMyProfile';
+import { PayIntelliDetailsModal, hasRequiredPayIntelliDetails } from '@/components/PayIntelliDetailsModal';
 
 interface CheckoutScreenProps {
   orderId: string;
@@ -37,9 +39,11 @@ interface CheckoutScreenProps {
 
 export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScreenProps) {
   const { data: order, isLoading, error, refetch, isRefetching } = useDemoOrder(orderId);
+  const { data: myProfile, refetch: refetchProfile } = useMyProfile();
   const finish = useFinishDemoCheckout();
   const [downloading, setDownloading] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [paymentFailure, setPaymentFailure] = useState<PaymentFailureDiagnosis | null>(null);
   const queryClient = useQueryClient();
@@ -84,8 +88,15 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
     await queryClient.invalidateQueries({ queryKey: ['learning'] });
     await queryClient.invalidateQueries({ queryKey: ['courses'] });
   };
-  const pay = async (selectedProvider?: 'razorpay' | 'payintelli') => {
+  const pay = async (selectedProvider?: 'razorpay' | 'payintelli', skipDetailsCheck = false) => {
     if (!order || paying) return;
+    if (selectedProvider === 'payintelli' && !skipDetailsCheck) {
+      const currentProfile = myProfile ?? (await refetchProfile()).data;
+      if (!hasRequiredPayIntelliDetails(currentProfile)) {
+        setDetailsModalOpen(true);
+        return;
+      }
+    }
     setPaying(true);
     setPaymentError('');
     try {
@@ -202,29 +213,40 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
     const linkExpired = !!order && isOrderLinkExpired(order);
     const display = order ? orderStatusDisplay(order) : { label: '', color: colors.text };
     return (
-      <WebCheckout
-        order={order}
-        isLoading={isLoading}
-        error={error}
-        onRetry={() => refetch()}
-        onBack={onBack}
-        linkExpired={linkExpired}
-        pending={order?.status === 'pending' && !linkExpired}
-        statusLabel={display.label}
-        statusColor={display.color}
-        paying={paying}
-        downloading={downloading}
-        demoBusy={finish.isPending}
-        paymentFailure={paymentFailure}
-        paymentError={paymentError}
-        onPay={() => void pay('razorpay')}
-        onPayPayIntelli={(order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? () => void pay('payintelli') : undefined}
-        onCheckStatus={() => void refreshPayment().catch(e => notify('Payment status', apiErrorMessage(e, 'Please retry checking payment.')))}
-        onDownload={() => void downloadInvoice()}
-        onCompleteDemo={() => void runAction('complete_demo')}
-        onCancelDemo={confirmCancel}
-        onOpenLearning={onOpenLearning && order ? () => onOpenLearning(order.course_id) : undefined}
-      />
+      <>
+        <WebCheckout
+          order={order}
+          isLoading={isLoading}
+          error={error}
+          onRetry={() => refetch()}
+          onBack={onBack}
+          linkExpired={linkExpired}
+          pending={order?.status === 'pending' && !linkExpired}
+          statusLabel={display.label}
+          statusColor={display.color}
+          paying={paying}
+          downloading={downloading}
+          demoBusy={finish.isPending}
+          paymentFailure={paymentFailure}
+          paymentError={paymentError}
+          onPay={() => void pay('razorpay')}
+          onPayPayIntelli={(order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? () => void pay('payintelli') : undefined}
+          onCheckStatus={() => void refreshPayment().catch(e => notify('Payment status', apiErrorMessage(e, 'Please retry checking payment.')))}
+          onDownload={() => void downloadInvoice()}
+          onCompleteDemo={() => void runAction('complete_demo')}
+          onCancelDemo={confirmCancel}
+          onOpenLearning={onOpenLearning && order ? () => onOpenLearning(order.course_id) : undefined}
+        />
+        <PayIntelliDetailsModal
+          visible={detailsModalOpen}
+          profile={myProfile}
+          onClose={() => setDetailsModalOpen(false)}
+          onSaved={() => {
+            setDetailsModalOpen(false);
+            void pay('payintelli', true);
+          }}
+        />
+      </>
     );
   }
 
@@ -403,6 +425,15 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
         </TouchableOpacity>
         </View>
       </ScrollView>
+      <PayIntelliDetailsModal
+        visible={detailsModalOpen}
+        profile={myProfile}
+        onClose={() => setDetailsModalOpen(false)}
+        onSaved={() => {
+          setDetailsModalOpen(false);
+          void pay('payintelli', true);
+        }}
+      />
     </SafeAreaView>
   );
 }

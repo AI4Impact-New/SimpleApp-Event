@@ -34,12 +34,15 @@ export type StoredUserData = {
   name?: string;
   given_name?: string;
   family_name?: string;
+  phone?: string;
   user_type?: 'student' | 'professional';
   university?: string;
   course?: string;
   year_of_study?: string;
   city?: string;
   state?: string;
+  address?: string;
+  postal_code?: string;
   designation?: string;
   company?: string;
 };

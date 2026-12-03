@@ -123,6 +123,7 @@ def put_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         return create_error_response(400, "Invalid JSON body")
 
     name = (body.get("name") or "").strip() or None
+    phone = (body.get("phone") or "").strip() or None
     user_type = (body.get("user_type") or "").strip() or None
     if user_type and user_type not in ("student", "professional"):
         return create_error_response(400, "user_type must be 'student' or 'professional'")
@@ -131,6 +132,8 @@ def put_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     year_of_study = (body.get("year_of_study") or "").strip() or None
     city = (body.get("city") or "").strip() or None
     state = (body.get("state") or "").strip() or None
+    address = (body.get("address") or "").strip() or None
+    postal_code = (body.get("postal_code") or "").strip() or None
     designation = (body.get("designation") or "").strip() or None
     company = (body.get("company") or "").strip() or None
 
@@ -144,12 +147,15 @@ def put_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         cognito_id=cognito_id,
         email=email,
         name=name,
+        phone=phone,
         user_type=user_type,
         university=university,
         course=course,
         year_of_study=year_of_study,
         city=city,
         state=state,
+        address=address,
+        postal_code=postal_code,
         designation=designation,
         company=company,
     )

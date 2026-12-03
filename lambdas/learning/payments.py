@@ -384,6 +384,10 @@ def _build_payintelli_create_payload(row, buyer_user, config, course_slug=None, 
     if buyer_user:
         if buyer_user.get('phone'):
             user_details['phone'] = str(buyer_user['phone']).strip()
+        if buyer_user.get('address'):
+            user_details['address'] = str(buyer_user['address']).strip()[:200]
+        if buyer_user.get('postal_code'):
+            user_details['postalCode'] = str(buyer_user['postal_code']).strip()[:20]
         if buyer_user.get('city'):
             user_details['city'] = str(buyer_user['city']).strip()[:50]
         if buyer_user.get('state'):
@@ -421,7 +425,7 @@ def _payintelli_checkout(row, config):
             return response(locked, 'payintelli')
         if locked['expires_at'] <= locked['server_now']:
             raise ApiError(410, 'Payment link expired; create a new order')
-        cur.execute('SELECT name,email,phone,city,state FROM users WHERE id=%s', (locked['user_id'],))
+        cur.execute('SELECT name,email,phone,address,postal_code,city,state FROM users WHERE id=%s', (locked['user_id'],))
         buyer_user = cur.fetchone()
         cur.execute('SELECT slug FROM courses WHERE id=%s', (locked['course_id'],))
         course_row = cur.fetchone()

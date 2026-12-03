@@ -95,6 +95,8 @@ class User:
     year_of_study: Optional[str] = None
     city: Optional[str] = None
     state: Optional[str] = None
+    address: Optional[str] = None
+    postal_code: Optional[str] = None
     designation: Optional[str] = None
     created_at: datetime = field(default_factory=datetime.utcnow)
     
@@ -113,6 +115,8 @@ class User:
             "year_of_study": self.year_of_study,
             "city": self.city,
             "state": self.state,
+            "address": self.address,
+            "postal_code": self.postal_code,
             "designation": self.designation,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }

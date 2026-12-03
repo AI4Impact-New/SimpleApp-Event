@@ -28,12 +28,15 @@ export type MyProfile = {
   cognito_id?: string;
   email: string;
   name?: string;
+  phone?: string;
   user_type?: 'student' | 'professional';
   university?: string;
   course?: string;
   year_of_study?: string;
   city?: string;
   state?: string;
+  address?: string;
+  postal_code?: string;
   designation?: string;
   company?: string;
   access_role?: string;
@@ -172,12 +175,15 @@ class ApiService {
   // User profile (after sign-up completion)
   async updateMyProfile(payload: {
     name?: string;
-    user_type: 'student' | 'professional';
+    phone?: string;
+    user_type?: 'student' | 'professional';
     university?: string;
     course?: string;
     year_of_study?: string;
     city?: string;
     state?: string;
+    address?: string;
+    postal_code?: string;
     designation?: string;
     company?: string;
   }) {

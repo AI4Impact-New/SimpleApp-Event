@@ -5,7 +5,7 @@ import {
   Text,
   FlatList,
   StyleSheet,
-  TouchableOpacity,
+  Pressable,
   ActivityIndicator,
   RefreshControl,
   Platform,
@@ -54,10 +54,9 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
   const columns = wide ? 3 : 1;
 
   const renderCourse = ({ item }: { item: Course }) => (wide ? renderGridCourse(item) : (
-    <TouchableOpacity
-      style={styles.card}
+    <Pressable
+      style={({ pressed }) => [styles.card, pressed && { opacity: 0.65 }]}
       onPress={() => onCoursePress(item)}
-      activeOpacity={0.65}
     >
       <View style={styles.cardIcon}>
         <Ionicons name="book-outline" size={26} color={colors.primary} />
@@ -92,14 +91,14 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
       <View style={styles.chevronWrap}>
         <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
       </View>
-    </TouchableOpacity>
+    </Pressable>
   ));
 
   // Desktop browsers: catalog cards in a three-column grid.
   const renderGridCourse = (item: Course) => {
     const price = prices?.find((p) => p.id === item.id);
     return (
-      <TouchableOpacity style={styles.gridCard} onPress={() => onCoursePress(item)} activeOpacity={0.8}>
+      <Pressable style={({ pressed }) => [styles.gridCard, pressed && { opacity: 0.8 }]} onPress={() => onCoursePress(item)}>
         <View style={styles.gridTop}>
           <View style={styles.cardIconSmall}>
             <Ionicons name="book-outline" size={20} color={colors.primary} />
@@ -132,7 +131,7 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
             <Ionicons name="arrow-forward" size={14} color={colors.text} />
           </View>
         </View>
-      </TouchableOpacity>
+      </Pressable>
     );
   };
 
@@ -167,9 +166,9 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
         <View style={styles.errorContainer}>
           <Ionicons name="cloud-offline-outline" size={40} color={colors.textMuted} />
           <Text style={styles.errorText}>{apiErrorMessage(error, 'Failed to load courses.')}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()} activeOpacity={0.75}>
+          <Pressable style={({ pressed }) => [styles.retryBtn, pressed && { opacity: 0.75 }]} onPress={() => refetch()}>
             <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
+          </Pressable>
         </View>
       ) : list.length === 0 ? (
         <View style={styles.emptyContainer}>

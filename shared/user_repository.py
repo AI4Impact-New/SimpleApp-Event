@@ -71,10 +71,10 @@ class UserRepository(IUserRepository):
             """
             INSERT INTO users (
                 id, cognito_id, email, name, phone, company, role,
-                user_type, university, course, year_of_study, city, state, designation,
+                user_type, university, course, year_of_study, city, state, address, postal_code, designation,
                 created_at
             ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
             )
             """,
             (
@@ -91,6 +91,8 @@ class UserRepository(IUserRepository):
                 getattr(user, "year_of_study", None),
                 getattr(user, "city", None),
                 getattr(user, "state", None),
+                getattr(user, "address", None),
+                getattr(user, "postal_code", None),
                 getattr(user, "designation", None),
                 user.created_at,
             ),
@@ -107,7 +109,7 @@ class UserRepository(IUserRepository):
             UPDATE users SET
                 name = %s, phone = %s, company = %s, role = %s,
                 user_type = %s, university = %s, course = %s, year_of_study = %s,
-                city = %s, state = %s, designation = %s
+                city = %s, state = %s, address = %s, postal_code = %s, designation = %s
             WHERE id = %s
             """,
             (
@@ -121,6 +123,8 @@ class UserRepository(IUserRepository):
                 getattr(user, "year_of_study", None),
                 getattr(user, "city", None),
                 getattr(user, "state", None),
+                getattr(user, "address", None),
+                getattr(user, "postal_code", None),
                 getattr(user, "designation", None),
                 user.id,
             ),
@@ -175,12 +179,15 @@ class UserRepository(IUserRepository):
         cognito_id: str,
         email: str,
         name: Optional[str] = None,
+        phone: Optional[str] = None,
         user_type: Optional[str] = None,
         university: Optional[str] = None,
         course: Optional[str] = None,
         year_of_study: Optional[str] = None,
         city: Optional[str] = None,
         state: Optional[str] = None,
+        address: Optional[str] = None,
+        postal_code: Optional[str] = None,
         designation: Optional[str] = None,
         company: Optional[str] = None,
     ) -> User:
@@ -190,6 +197,8 @@ class UserRepository(IUserRepository):
         if existing:
             if name is not None:
                 existing.name = name
+            if phone is not None:
+                existing.phone = phone
             if user_type is not None:
                 existing.user_type = user_type
             if university is not None:
@@ -202,6 +211,10 @@ class UserRepository(IUserRepository):
                 existing.city = city
             if state is not None:
                 existing.state = state
+            if address is not None:
+                existing.address = address
+            if postal_code is not None:
+                existing.postal_code = postal_code
             if designation is not None:
                 existing.designation = designation
             if company is not None:
@@ -212,6 +225,7 @@ class UserRepository(IUserRepository):
             cognito_id=cognito_id,
             email=email,
             name=name,
+            phone=phone,
             role=UserRole.ATTENDEE,
             user_type=user_type,
             university=university,
@@ -219,6 +233,8 @@ class UserRepository(IUserRepository):
             year_of_study=year_of_study,
             city=city,
             state=state,
+            address=address,
+            postal_code=postal_code,
             designation=designation,
             company=company,
         )
@@ -253,6 +269,8 @@ class UserRepository(IUserRepository):
             year_of_study=row.get("year_of_study"),
             city=row.get("city"),
             state=row.get("state"),
+            address=row.get("address"),
+            postal_code=row.get("postal_code"),
             designation=row.get("designation"),
             created_at=row.get("created_at"),
         )

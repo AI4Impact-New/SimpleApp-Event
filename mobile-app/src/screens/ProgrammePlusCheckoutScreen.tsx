@@ -16,6 +16,7 @@ import { isOrderLinkExpired, canPayWithProvider, lockedOrderProvider } from '@/u
 import { formatPaise } from '@/utils/money';
 import { openRazorpay, formatPaymentFailure, type PaymentFailureDiagnosis } from '@/utils/razorpay';
 import { openPayIntelli } from '@/utils/payintelli';
+import { PayIntelliDetailsModal, hasRequiredPayIntelliDetails } from '@/components/PayIntelliDetailsModal';
 import { downloadAndSharePdf } from '@/utils/sharePdf';
 import { uuidv4 } from '@/utils/uuid';
 import { colors, fonts, palette } from '@/theme/colors';
@@ -43,6 +44,7 @@ export function ProgrammePlusCheckoutScreen({
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [activeOrder, setActiveOrder] = useState<DemoOrder | null>(null);
@@ -115,8 +117,15 @@ export function ProgrammePlusCheckoutScreen({
     return updated;
   };
 
-  const handlePay = async (selectedProvider?: 'razorpay' | 'payintelli') => {
+  const handlePay = async (selectedProvider?: 'razorpay' | 'payintelli', skipDetailsCheck = false) => {
     if (!agreed || !course || paying || isPaid) return;
+    if (selectedProvider === 'payintelli' && !skipDetailsCheck) {
+      const currentProfile = profile.data ?? (await profile.refetch()).data;
+      if (!hasRequiredPayIntelliDetails(currentProfile)) {
+        setDetailsModalOpen(true);
+        return;
+      }
+    }
     setPaying(true);
     setPaymentError('');
     if (!requestIdRef.current) requestIdRef.current = uuidv4();
@@ -458,7 +467,29 @@ export function ProgrammePlusCheckoutScreen({
     </ScrollView>
   );
 
-  return web ? content : <SafeAreaView style={styles.safe}>{content}</SafeAreaView>;
+  const modal = (
+    <PayIntelliDetailsModal
+      visible={detailsModalOpen}
+      profile={profile.data}
+      onClose={() => setDetailsModalOpen(false)}
+      onSaved={() => {
+        setDetailsModalOpen(false);
+        void handlePay('payintelli', true);
+      }}
+    />
+  );
+
+  return web ? (
+    <>
+      {content}
+      {modal}
+    </>
+  ) : (
+    <SafeAreaView style={styles.safe}>
+      {content}
+      {modal}
+    </SafeAreaView>
+  );
 }
 
 const web = Platform.OS === 'web';

@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
@@ -24,6 +25,7 @@ from learning.service import admin
 _cache = None
 _pi_cache = None
 _client = None
+logger = logging.getLogger(__name__)
 
 
 def razorpay_enabled():
@@ -175,8 +177,12 @@ def payintelli_request(method, path, data=None, config=None):
             if isinstance(parsed, dict) and isinstance(parsed.get('data'), dict):
                 return parsed['data']
             return parsed
-    except (HTTPError, URLError, TimeoutError, ValueError):
+    except HTTPError as exc:
         # Never log provider bodies, credentials or buyer details.
+        logger.warning('PayIntelli %s %s returned HTTP %s', method, path, exc.code)
+        raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
+    except (URLError, TimeoutError, ValueError) as exc:
+        logger.warning('PayIntelli %s %s failed: %s', method, path, type(exc).__name__)
         raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
 
 
@@ -365,29 +371,44 @@ def _payintelli_product_line(row, course_slug=None, installment_number=None):
     }
 
 
+def _normalize_payintelli_phone(raw_phone, fallback='9999999999'):
+    cleaned = re.sub(r'[\s\-()]+', '', str(raw_phone or '').strip())
+    if cleaned.startswith('+0'):
+        cleaned = '+' + cleaned[2:].lstrip('0')
+    elif not cleaned.startswith('+'):
+        cleaned = cleaned.lstrip('0')
+    if re.fullmatch(r'\+?[1-9]\d{5,14}', cleaned):
+        return cleaned
+    return fallback
+
+
+def _normalize_payintelli_postal_code(raw_postal_code, fallback='560001'):
+    cleaned = re.sub(r'\s+', ' ', str(raw_postal_code or '').strip())[:10]
+    if re.fullmatch(r'[A-Za-z0-9\s-]{3,10}', cleaned):
+        return cleaned
+    return fallback
+
+
 def _build_payintelli_create_payload(row, buyer_user, config, course_slug=None, installment_number=None):
     parts = [p for p in str((buyer_user or {}).get('name') or row.get('buyer_name') or '').strip().split() if p]
-    first_name = parts[0][:50] if parts else ''
-    last_name = ' '.join(parts[1:])[:50] if len(parts) > 1 else ''
+    first_name = (parts[0] if parts else 'Learner')[:50]
+    last_name = (' '.join(parts[1:]) if len(parts) > 1 else 'Learner')[:50]
     success_url, cancel_url, webhook_url = _payintelli_urls(str(row['id']), config)
     total_paise = int(row['total_paise'])
     amount_major = float(Decimal(total_paise) / Decimal(100))
+    buyer = buyer_user or {}
     user_details = {
+        'firstName': first_name,
+        'lastName': last_name,
         'email': row['buyer_email'],
         'clientUserId': str(row['user_id'])[:100],
+        'phone': _normalize_payintelli_phone(buyer.get('phone'), fallback=str(config.get('default_phone') or '9999999999')),
+        'address': (str(buyer.get('address') or '').strip() or str(config.get('default_address') or 'Online Learner'))[:200],
+        'city': (str(buyer.get('city') or '').strip() or str(config.get('default_city') or 'Bengaluru'))[:50],
+        'state': (str(buyer.get('state') or '').strip() or str(config.get('default_state') or 'Karnataka'))[:50],
         'country': 'IN',
+        'postalCode': _normalize_payintelli_postal_code(buyer.get('postal_code'), fallback=str(config.get('default_postal_code') or '560001')),
     }
-    if first_name:
-        user_details['firstName'] = first_name
-    if last_name:
-        user_details['lastName'] = last_name
-    if buyer_user:
-        if buyer_user.get('phone'):
-            user_details['phone'] = str(buyer_user['phone']).strip()
-        if buyer_user.get('city'):
-            user_details['city'] = str(buyer_user['city']).strip()[:50]
-        if buyer_user.get('state'):
-            user_details['state'] = str(buyer_user['state']).strip()[:50]
     notification = {'webhookUrl': webhook_url}
     if success_url:
         notification['successUrl'] = success_url
@@ -421,7 +442,7 @@ def _payintelli_checkout(row, config):
             return response(locked, 'payintelli')
         if locked['expires_at'] <= locked['server_now']:
             raise ApiError(410, 'Payment link expired; create a new order')
-        cur.execute('SELECT name,email,phone,city,state FROM users WHERE id=%s', (locked['user_id'],))
+        cur.execute('SELECT name,email,phone,address,postal_code,city,state FROM users WHERE id=%s', (locked['user_id'],))
         buyer_user = cur.fetchone()
         cur.execute('SELECT slug FROM courses WHERE id=%s', (locked['course_id'],))
         course_row = cur.fetchone()

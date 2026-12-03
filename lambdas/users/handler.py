@@ -106,6 +106,20 @@ def get_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     return create_response(200, payload)
 
 
+def _optional_trimmed_str(body: Dict[str, Any], key: str, max_len: int | None = None):
+    raw = body.get(key)
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        raw = str(raw)
+    elif not isinstance(raw, str):
+        raise ValueError(f"{key} must be a string")
+    value = raw.strip()
+    if not value:
+        return None
+    return value[:max_len] if max_len else value
+
+
 @require_auth
 def put_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """PUT /users/me – create or update current user profile (auth required)."""
@@ -121,21 +135,26 @@ def put_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         body = json.loads(event.get("body", "{}") or "{}")
     except json.JSONDecodeError:
         return create_error_response(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        return create_error_response(400, "JSON body must be an object")
 
-    name = (body.get("name") or "").strip() or None
-    phone = (body.get("phone") or "").strip() or None
-    user_type = (body.get("user_type") or "").strip() or None
-    if user_type and user_type not in ("student", "professional"):
-        return create_error_response(400, "user_type must be 'student' or 'professional'")
-    university = (body.get("university") or "").strip() or None
-    course = (body.get("course") or "").strip() or None
-    year_of_study = (body.get("year_of_study") or "").strip() or None
-    city = (body.get("city") or "").strip() or None
-    state = (body.get("state") or "").strip() or None
-    address = (body.get("address") or "").strip() or None
-    postal_code = (body.get("postal_code") or "").strip() or None
-    designation = (body.get("designation") or "").strip() or None
-    company = (body.get("company") or "").strip() or None
+    try:
+        name = _optional_trimmed_str(body, "name", 255)
+        phone = _optional_trimmed_str(body, "phone", 50)
+        user_type = _optional_trimmed_str(body, "user_type", 20)
+        if user_type and user_type not in ("student", "professional"):
+            return create_error_response(400, "user_type must be 'student' or 'professional'")
+        university = _optional_trimmed_str(body, "university", 255)
+        course = _optional_trimmed_str(body, "course", 255)
+        year_of_study = _optional_trimmed_str(body, "year_of_study", 20)
+        city = _optional_trimmed_str(body, "city", 100)
+        state = _optional_trimmed_str(body, "state", 100)
+        address = _optional_trimmed_str(body, "address", 500)
+        postal_code = _optional_trimmed_str(body, "postal_code", 20)
+        designation = _optional_trimmed_str(body, "designation", 255)
+        company = _optional_trimmed_str(body, "company", 255)
+    except ValueError as exc:
+        return create_error_response(400, str(exc))
 
     if not email:
         email = (user_claims.get("cognito:username") or user_claims.get("username") or "").strip() or None

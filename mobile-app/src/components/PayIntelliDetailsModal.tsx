@@ -25,15 +25,29 @@ function splitName(fullName?: string | null): { firstName: string; lastName: str
   return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
 }
 
+function normalizePhoneForPayIntelli(rawPhone: string): string {
+  let cleaned = rawPhone.trim().replace(/[\s\-()]+/g, '');
+  if (cleaned.startsWith('+0')) {
+    cleaned = '+' + cleaned.slice(2).replace(/^0+/, '');
+  } else if (!cleaned.startsWith('+')) {
+    cleaned = cleaned.replace(/^0+/, '');
+  }
+  return cleaned;
+}
+
 export function hasRequiredPayIntelliDetails(profile?: Partial<MyProfile> | null): boolean {
   if (!profile) return false;
   const { firstName, lastName } = splitName(profile.name);
+  const cleanPhone = normalizePhoneForPayIntelli(profile.phone ?? '');
+  const zip = (profile.postal_code ?? '').trim();
   return Boolean(
     firstName &&
       lastName &&
-      (profile.phone ?? '').trim() &&
+      /^\+?[1-9]\d{5,14}$/.test(cleanPhone) &&
       (profile.address ?? '').trim() &&
-      (profile.postal_code ?? '').trim()
+      (profile.city ?? '').trim() &&
+      (profile.state ?? '').trim() &&
+      /^[A-Za-z0-9\s-]{3,10}$/.test(zip)
   );
 }
 
@@ -50,6 +64,8 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -61,6 +77,8 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
     setLastName(ln);
     setPhone(profile?.phone ?? '');
     setAddress(profile?.address ?? '');
+    setCity(profile?.city ?? '');
+    setStateName(profile?.state ?? '');
     setPostalCode(profile?.postal_code ?? '');
     setError('');
   }, [visible, profile]);
@@ -68,9 +86,11 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
   const handleSave = async () => {
     const fn = firstName.trim();
     const ln = lastName.trim();
-    const ph = phone.trim();
+    const cleanPhone = normalizePhoneForPayIntelli(phone);
     const addr = address.trim();
-    const zip = postalCode.trim();
+    const cityTrimmed = city.trim();
+    const stateTrimmed = stateName.trim();
+    const zip = postalCode.trim().replace(/\s+/g, ' ');
 
     if (!fn) {
       setError('First name is required.');
@@ -80,16 +100,24 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
       setError('Last name is required.');
       return;
     }
-    if (!ph || ph.replace(/\D/g, '').length < 7) {
-      setError('Please enter a valid phone number.');
+    if (!/^\+?[1-9]\d{5,14}$/.test(cleanPhone)) {
+      setError('Enter 6–15 digits without spaces (optional leading +), e.g. 9876543210 or +919876543210.');
       return;
     }
     if (!addr) {
       setError('Address is required.');
       return;
     }
-    if (!zip) {
-      setError('Zip / postal code is required.');
+    if (!cityTrimmed) {
+      setError('City is required.');
+      return;
+    }
+    if (!stateTrimmed) {
+      setError('State is required.');
+      return;
+    }
+    if (!/^[A-Za-z0-9\s-]{3,10}$/.test(zip)) {
+      setError('Postal code must be 3–10 letters or digits (spaces/hyphens allowed).');
       return;
     }
 
@@ -99,15 +127,17 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
       const fullName = `${fn} ${ln}`;
       const updated = await api.updateMyProfile({
         name: fullName,
-        phone: ph,
+        phone: cleanPhone,
         address: addr,
+        city: cityTrimmed,
+        state: stateTrimmed,
         postal_code: zip,
       });
       await authService.updateStoredUserData({
         name: updated?.name ?? fullName,
         given_name: fn,
         family_name: ln,
-        phone: updated?.phone ?? ph,
+        phone: updated?.phone ?? cleanPhone,
         address: updated?.address ?? addr,
         postal_code: updated?.postal_code ?? zip,
       });
@@ -184,7 +214,7 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
                 style={styles.input}
                 value={phone}
                 onChangeText={setPhone}
-                placeholder="e.g. +91 9876543210"
+                placeholder="e.g. 9876543210 or +919876543210"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="phone-pad"
                 editable={!saving}
@@ -205,6 +235,33 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
               />
             </View>
 
+            <View style={styles.row}>
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={styles.label}>City *</Text>
+                <TextInput
+                  style={styles.input}
+                  value={city}
+                  onChangeText={setCity}
+                  placeholder="City"
+                  placeholderTextColor={colors.textMuted}
+                  editable={!saving}
+                  autoCapitalize="words"
+                />
+              </View>
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={styles.label}>State *</Text>
+                <TextInput
+                  style={styles.input}
+                  value={stateName}
+                  onChangeText={setStateName}
+                  placeholder="State"
+                  placeholderTextColor={colors.textMuted}
+                  editable={!saving}
+                  autoCapitalize="words"
+                />
+              </View>
+            </View>
+
             <View style={styles.field}>
               <Text style={styles.label}>Zip / Postal code *</Text>
               <TextInput
@@ -214,6 +271,7 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
                 placeholder="e.g. 560001"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="default"
+                maxLength={10}
                 editable={!saving}
               />
             </View>

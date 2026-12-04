@@ -511,7 +511,7 @@ export const FOOTER_COPY = {
   note: "Issued by the AI4Impact Institute of Applied AI (IIAA) in academic collaboration with XYZ University. Final wording is subject to the approved collaboration language.",
   legal: `© 2026 ${COMPANY_NAME} AI4Impact is a brand owned and managed by ${COMPANY_NAME} Professional certificates are not academic degrees. Career support does not guarantee employment.`,
   legalRight: "Learner data is handled in line with the DPDP Act 2023.",
-  policies: POLICY_LINKS,
+  policies: [{ label: "About us", href: "/about" }, { label: "Contact us", href: "/contact" }, ...POLICY_LINKS],
 };
 
 export const CERT_TIERS = {
@@ -673,3 +673,47 @@ export function getTrackAction(track: Track | undefined) {
     label: "Enroll Now",
   };
 }
+
+/** /contact page: callback topics, call windows and direct channels. */
+export const CONTACT = {
+  phone: "+91 90003 88630",
+  topics: [
+    "Forward Deployed AI Engineer",
+    "Data & AI Platform Engineer",
+    "Data Science, Analytics & Decision Intelligence",
+    "Applied AI & Machine Learning Engineer",
+    "Generative AI & Agentic Systems Engineer",
+    "AI Product & Automation Builder",
+    "Programme+",
+    "Hiring from AI4Impact",
+    "Something else",
+  ],
+  callTimes: [
+    { label: "Morning", hours: "9am – 12pm" },
+    { label: "Afternoon", hours: "12pm – 4pm" },
+    { label: "Evening", hours: "4pm – 8pm" },
+  ],
+  location: "Hyderabad, Telangana, India",
+};
+
+/** /about page copy. */
+export const ABOUT = {
+  principles: [
+    {
+      title: "Build, not just watch",
+      body: "Every career track is organised around real systems you design, ship and defend, so your portfolio shows work an employer can inspect.",
+    },
+    {
+      title: "Taught by practitioners",
+      body: "Trainers are working engineers and data leaders who review your projects and run live sessions, not just recorded lectures.",
+    },
+    {
+      title: "A clear path into the role",
+      body: "Programme+ adds internships, CV building, mock interviews and recruitment support for learners who want help making the move.",
+    },
+    {
+      title: "Honest about outcomes",
+      body: "Professional certificates are not academic degrees, and career support does not guarantee employment. We say so up front.",
+    },
+  ],
+};

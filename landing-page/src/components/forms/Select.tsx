@@ -8,6 +8,9 @@ type SelectProps = {
   name: string;
   options: string[];
   theme?: "dark" | "light";
+  /** Shown with no option preselected; otherwise the first option is the default. */
+  placeholder?: string;
+  required?: boolean;
 };
 
 type Option = { value: string; label: string };
@@ -31,6 +34,7 @@ function stylesFor(dark: boolean): StylesConfig<Option, false> {
     }),
     valueContainer: (base) => ({ ...base, paddingLeft: "var(--space-4)" }),
     singleValue: (base) => ({ ...base, color: text }),
+    placeholder: (base) => ({ ...base, color: dark ? "var(--text-on-dark-muted)" : "var(--text-muted)" }),
     input: (base) => ({ ...base, color: text }),
     indicatorSeparator: () => ({ display: "none" }),
     dropdownIndicator: (base, { selectProps }) => ({
@@ -63,7 +67,7 @@ function stylesFor(dark: boolean): StylesConfig<Option, false> {
   };
 }
 
-export function Select({ label, name, options, theme = "dark" }: SelectProps) {
+export function Select({ label, name, options, theme = "dark", placeholder, required }: SelectProps) {
   const dark = theme === "dark";
   const id = useId();
   const items = options.map((o) => ({ value: o, label: o }));
@@ -74,13 +78,16 @@ export function Select({ label, name, options, theme = "dark" }: SelectProps) {
         className={`text-(length:--fs-sm) font-medium leading-(--lh-snug) ${dark ? "text-(--text-on-dark)" : "text-(--text-strong)"}`}
       >
         {label}
+        {required && <span aria-hidden="true" className="ml-0.5 text-(--teal-500)">*</span>}
       </label>
       <ReactSelect<Option, false>
         instanceId={id}
         inputId={id}
         name={name}
         options={items}
-        defaultValue={items[0]}
+        defaultValue={placeholder ? null : items[0]}
+        placeholder={placeholder}
+        required={required}
         isSearchable={false}
         styles={stylesFor(dark)}
       />

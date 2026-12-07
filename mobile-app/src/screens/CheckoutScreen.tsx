@@ -312,7 +312,7 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
           {(order.tax_paise ?? 0) > 0 ? (
             <>
               {order.discount_paise > 0 ? (
-                <Row label="Subtotal" value={formatPaise(order.subtotal_paise ?? order.marked_price_paise - order.discount_paise)} />
+                <Row label="Subtotal" value={formatPaise(order.subtotal_paise ?? (order.marked_price_paise - order.discount_paise))} />
               ) : null}
               <Row label={`GST (${order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}%)`} value={formatPaise(order.tax_paise!)} />
             </>

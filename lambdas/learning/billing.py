@@ -61,7 +61,7 @@ def unbundle_gst(total_paise, tax_bps=GST_TAX_BPS):
     return None,0
 
 
-def order_gst_breakdown(row):
+def order_gst_breakdown(row, default_demo=False):
     """Reconstruct base price, subtotal, and GST from existing DB columns without schema changes."""
     marked_stored=int(row.get('marked_price_paise') or 0)
     discount_bps=int(row.get('discount_bps') or 0)
@@ -78,7 +78,7 @@ def order_gst_breakdown(row):
 
     created_utc=_as_utc_datetime(row.get('created_at'))
     is_eligible=(
-        not bool(row.get('demo',False))
+        not bool(row.get('demo',default_demo))
         and row.get('fee_installment_id') is None
         and created_utc is not None
         and created_utc>=gst_effective_at()
@@ -240,7 +240,7 @@ def invoice_pdf(actor,oid):
 
     created_at=row.get('created_at')
     created_str=created_at.strftime('%d %B %Y') if hasattr(created_at,'strftime') else str(created_at or '')
-    gst=order_gst_breakdown(row)
+    gst=order_gst_breakdown(row,default_demo=True)
     marked_paise=gst['marked_price_paise']
     discount_bps=int(row.get('discount_bps') or 0)
     discount_paise=int(row.get('discount_paise') or 0)

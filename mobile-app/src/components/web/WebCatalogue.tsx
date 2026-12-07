@@ -174,9 +174,9 @@ function CourseCard({ course, index, price, wide, onPress }: { course: Course; i
                       {(price!.tax_paise ?? 0) > 0 ? `incl. ${Number(price!.tax_percentage ?? (price!.tax_bps ?? 1800) / 100)}% GST` : ''}
                       {(price!.tax_paise ?? 0) > 0 && price!.discount_paise > 0 ? ' · ' : ''}
                       {price!.discount_paise > 0 ? (
-                        <>
+                        <Text>
                           <Text style={{ textDecorationLine: 'line-through' }}>{formatPaise(price!.marked_price_paise)}</Text> · {Number(price!.discount_percentage)}% off
-                        </>
+                        </Text>
                       ) : null}
                     </Text>
                   ) : null}

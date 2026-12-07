@@ -205,7 +205,7 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
           {(order.tax_paise ?? 0) > 0 ? (
             <>
               {order.discount_paise > 0 ? (
-                <Line label="Subtotal" value={formatPaise(order.subtotal_paise ?? order.marked_price_paise - order.discount_paise)} />
+                <Line label="Subtotal" value={formatPaise(order.subtotal_paise ?? (order.marked_price_paise - order.discount_paise))} />
               ) : null}
               <Line label={`GST (${order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}%)`} value={formatPaise(order.tax_paise!)} />
             </>

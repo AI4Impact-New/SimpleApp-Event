@@ -1,4 +1,6 @@
 import base64
+import re
+import zlib
 from datetime import datetime,timedelta,timezone
 from contextlib import contextmanager
 from unittest.mock import Mock
@@ -173,6 +175,22 @@ def test_gst_amounts_and_student_catalog_include_18_percent_tax(monkeypatch):
     assert rows[0]['subtotal_paise']==9000 and rows[0]['tax_paise']==1620 and rows[0]['total_paise']==10620
 
 
+def _pdf_text(pdf_bytes):
+    parts=[pdf_bytes]
+    for s in re.findall(rb'stream\r?\n(.*?)endstream',pdf_bytes,re.S):
+        cand=s.strip()
+        try:
+            a85=base64.a85decode(cand[:-2] if cand.endswith(b'~>') else cand,adobe=False)
+        except Exception:
+            a85=cand
+        for blob in (a85,cand):
+            try:
+                parts.append(zlib.decompress(blob))
+            except Exception:
+                pass
+    return b'\n'.join(parts)
+
+
 def test_paid_receipt_pdf_modern_dark_header_excludes_test_banner(monkeypatch):
     order={
         'id':CID,
@@ -197,9 +215,10 @@ def test_paid_receipt_pdf_modern_dark_header_excludes_test_banner(monkeypatch):
     }
     monkeypatch.setattr(billing,'get_order',lambda *a:order)
     pdf=billing.invoice_pdf(ACTOR,CID)
+    text=_pdf_text(pdf)
     assert pdf.startswith(b'%PDF-') and b'/Subtype /Image' in pdf
-    assert b'PAYMENT RECEIPT' in pdf
-    assert b'Test payment' not in pdf and b'No real money' not in pdf
+    assert b'PAYMENT RECEIPT' in text and b'53,100.00' in text and b'GST' in text
+    assert b'Test payment' not in text and b'No real money' not in text
 
 
 def test_refunded_receipt_pdf_renders_cleanly(monkeypatch):
@@ -226,4 +245,5 @@ def test_refunded_receipt_pdf_renders_cleanly(monkeypatch):
     }
     monkeypatch.setattr(billing,'get_order',lambda *a:order)
     pdf=billing.invoice_pdf(ACTOR,CID)
-    assert pdf.startswith(b'%PDF-') and b'PARTIALLY REFUNDED' in pdf
+    text=_pdf_text(pdf)
+    assert pdf.startswith(b'%PDF-') and b'PARTIALLY REFUNDED' in text and b'29,498.82' in text

@@ -1,4 +1,6 @@
 import base64
+import re
+import zlib
 from datetime import datetime,timedelta,timezone
 from contextlib import contextmanager
 from unittest.mock import Mock
@@ -153,3 +155,95 @@ def test_admin_pricing_list_includes_drafts_but_public_catalog_does_not(monkeypa
 def test_student_cannot_list_admin_pricing():
     with pytest.raises(ApiError) as e:billing.admin_catalog(ACTOR)
     assert e.value.status==403
+
+
+def test_gst_amounts_and_student_catalog_include_18_percent_tax(monkeypatch):
+    priced=billing.amounts(5000000,1000,billing.GST_TAX_BPS)
+    assert priced['marked_price_paise']==5000000
+    assert priced['discount_paise']==500000
+    assert priced['subtotal_paise']==4500000
+    assert priced['tax_bps']==1800
+    assert priced['tax_percentage']==18.0
+    assert priced['tax_paise']==810000
+    assert priced['total_paise']==5310000
+
+    pp=billing.amounts(2499900,0,billing.GST_TAX_BPS)
+    assert pp['tax_paise']==449982 and pp['total_paise']==2949882
+
+    monkeypatch.setattr(billing,'execute_query',lambda *a,**k:[{'id':CID,'title':'Published','slug':'pub','marked_price_paise':10000,'discount_bps':1000}])
+    rows=billing.catalog(None)
+    assert rows[0]['subtotal_paise']==9000 and rows[0]['tax_paise']==1620 and rows[0]['total_paise']==10620
+
+
+def _pdf_text(pdf_bytes):
+    parts=[pdf_bytes]
+    for s in re.findall(rb'stream\r?\n(.*?)endstream',pdf_bytes,re.S):
+        cand=s.strip()
+        try:
+            a85=base64.a85decode(cand[:-2] if cand.endswith(b'~>') else cand,adobe=False)
+        except Exception:
+            a85=cand
+        for blob in (a85,cand):
+            try:
+                parts.append(zlib.decompress(blob))
+            except Exception:
+                pass
+    return b'\n'.join(parts)
+
+
+def test_paid_receipt_pdf_modern_dark_header_excludes_test_banner(monkeypatch):
+    order={
+        'id':CID,
+        'created_at':NOW,
+        'buyer_name':'QA Learner',
+        'buyer_email':'qa@example.invalid',
+        'status':'paid',
+        'mode':'test',
+        'demo':False,
+        'product_type':'course',
+        'payment_provider':'Razorpay',
+        'provider_payment_id':'pay_test123',
+        'course_title':'AI Product & Automation Builder',
+        'marked_price_paise':5000000,
+        'discount_bps':1000,
+        'discount_paise':500000,
+        'subtotal_paise':4500000,
+        'tax_bps':1800,
+        'tax_paise':810000,
+        'total_paise':5310000,
+        'notice':'Test payment. No real money is collected.',
+    }
+    monkeypatch.setattr(billing,'get_order',lambda *a:order)
+    pdf=billing.invoice_pdf(ACTOR,CID)
+    text=_pdf_text(pdf)
+    assert pdf.startswith(b'%PDF-') and b'/Subtype /Image' in pdf
+    assert b'PAYMENT RECEIPT' in text and b'53,100.00' in text and b'GST' in text
+    assert b'Test payment' not in text and b'No real money' not in text
+
+
+def test_refunded_receipt_pdf_renders_cleanly(monkeypatch):
+    order={
+        'id':CID,
+        'created_at':NOW,
+        'buyer_name':'QA Learner',
+        'buyer_email':'qa@example.invalid',
+        'status':'partially_refunded',
+        'mode':'live',
+        'demo':False,
+        'product_type':'programme_plus',
+        'payment_provider':'PayIntelli',
+        'provider_payment_id':'txn_live123',
+        'course_title':'Programme+ \u00b7 AI Product Builder',
+        'marked_price_paise':2499900,
+        'discount_bps':0,
+        'discount_paise':0,
+        'subtotal_paise':2499900,
+        'tax_bps':1800,
+        'tax_paise':449982,
+        'total_paise':2949882,
+        'refunded_paise':100000,
+    }
+    monkeypatch.setattr(billing,'get_order',lambda *a:order)
+    pdf=billing.invoice_pdf(ACTOR,CID)
+    text=_pdf_text(pdf)
+    assert pdf.startswith(b'%PDF-') and b'PARTIALLY REFUNDED' in text and b'29,498.82' in text

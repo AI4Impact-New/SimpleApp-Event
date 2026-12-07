@@ -284,7 +284,9 @@ export function ProgrammePlusCheckoutScreen({
         <View style={styles.spread}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.planTitle}>Programme+</Text>
-            <Text style={styles.muted}>Optional career layer · add-on to your course</Text>
+            <Text style={styles.muted}>
+              Optional career layer · add-on to your course{order && (order.tax_paise ?? 0) > 0 ? ` (incl. ${order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}% GST)` : ' (+ 18% GST)'}
+            </Text>
           </View>
           <Text style={styles.price}>{displayPrice}</Text>
         </View>
@@ -343,6 +345,19 @@ export function ProgrammePlusCheckoutScreen({
         </View>
       ) : (
         <View style={styles.card}>
+          {order && (order.tax_paise ?? 0) > 0 ? (
+            <View style={{ gap: 8 }}>
+              <View style={styles.spread}>
+                <Text style={styles.muted}>Programme+ fee</Text>
+                <Text style={styles.muted}>{formatPaise(order.marked_price_paise)}</Text>
+              </View>
+              <View style={styles.spread}>
+                <Text style={styles.muted}>GST ({order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}%)</Text>
+                <Text style={styles.muted}>{formatPaise(order.tax_paise!)}</Text>
+              </View>
+              <View style={styles.divider} />
+            </View>
+          ) : null}
           <View style={styles.spread}>
             <Text style={styles.totalLabel}>Total</Text>
             <Text style={styles.total}>{displayPrice}</Text>

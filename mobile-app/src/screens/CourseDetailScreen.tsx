@@ -397,6 +397,11 @@ export function CourseDetailScreen({ courseId, onBack, onOpenLearning, onOpenChe
                   </>
                 ) : null}
               </View>
+              {(price.tax_paise ?? 0) > 0 ? (
+                <Text style={[styles.bulletDesc, { marginTop: 4 }]}>
+                  Includes {Number(price.tax_percentage ?? (price.tax_bps ?? 1800) / 100)}% GST ({formatPaise(price.tax_paise!)})
+                </Text>
+              ) : null}
               <Text style={[styles.bulletDesc, { marginTop: 6 }]}>
                 Pay securely with Razorpay. Test checkout is currently restricted to authorized QA accounts.
               </Text>

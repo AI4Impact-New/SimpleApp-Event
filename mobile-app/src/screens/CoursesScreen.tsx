@@ -78,6 +78,11 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
                   <Text style={styles.priceDiscount}>{Number(price.discount_percentage)}% off</Text>
                 </>
               ) : null}
+              {(price.tax_paise ?? 0) > 0 ? (
+                <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                  incl. {Number(price.tax_percentage ?? (price.tax_bps ?? 1800) / 100)}% GST
+                </Text>
+              ) : null}
             </View>
           );
         })()}
@@ -121,6 +126,11 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
               <Text style={styles.priceTotal}>{formatPaise(price.total_paise)}</Text>
               {price.discount_paise > 0 ? (
                 <Text style={styles.priceMarked}>{formatPaise(price.marked_price_paise)}</Text>
+              ) : null}
+              {(price.tax_paise ?? 0) > 0 ? (
+                <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                  incl. {Number(price.tax_percentage ?? (price.tax_bps ?? 1800) / 100)}% GST
+                </Text>
               ) : null}
             </View>
           ) : (

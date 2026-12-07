@@ -335,6 +335,11 @@ function EnrolCard(props: WebCourseDetailProps & { course: Course; recorded: num
                 </>
               ) : null}
             </View>
+            {(price!.tax_paise ?? 0) > 0 ? (
+              <Text style={styles.priceNote}>
+                Includes {Number(price!.tax_percentage ?? (price!.tax_bps ?? 1800) / 100)}% GST ({formatPaise(price!.tax_paise!)})
+              </Text>
+            ) : null}
             <Text style={styles.priceNote}>Pay securely with Razorpay. Test checkout is currently restricted to authorized QA accounts.</Text>
           </View>
         ) : props.priceError ? (

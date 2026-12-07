@@ -204,6 +204,8 @@ def _order_provider(row):
 
 
 def response(row, provider_name=None):
+    from learning.billing import order_gst_breakdown
+    gst = order_gst_breakdown(row)
     is_programme = is_programme_order(row)
     existing = _order_provider(row)
     if provider_name in ('razorpay', 'payintelli'):
@@ -220,6 +222,11 @@ def response(row, provider_name=None):
         **row,
         'demo': False,
         'product_type': 'programme_plus' if is_programme else 'course',
+        'marked_price_paise': gst['marked_price_paise'],
+        'subtotal_paise': gst['subtotal_paise'],
+        'tax_bps': gst['tax_bps'],
+        'tax_percentage': gst['tax_percentage'],
+        'tax_paise': gst['tax_paise'],
         'provider': resolved,
         'payment_provider': 'PayIntelli' if resolved == 'payintelli' else 'Razorpay',
         'available_providers': available_providers(),
@@ -246,7 +253,7 @@ def programme_plus_price_paise():
 
 
 def create(actor, body, as_admin=False):
-    from learning.billing import amounts
+    from learning.billing import GST_TAX_BPS, amounts, gst_effective_at
     if as_admin: admin(actor)
     if set(body) - ({'course_id', 'request_id', 'buyer_email', 'product_type', 'provider'} if as_admin else {'course_id', 'request_id', 'product_type', 'provider'}):
         raise ApiError(400, 'Unknown order field')
@@ -282,7 +289,7 @@ def create(actor, body, as_admin=False):
             raise ApiError(409, 'Request ID was used for another order')
         if not row:
             title_filter = "AND course_title LIKE 'Programme+ · %%'" if product_type == 'programme_plus' else "AND course_title NOT LIKE 'Programme+ · %%'"
-            cur.execute("SELECT * FROM payment_orders WHERE user_id=%s AND course_id=%s AND mode=%s AND status='pending' AND expires_at>now() " + title_filter + " ORDER BY created_at DESC LIMIT 1", (buyer['id'], cid, config['mode']))
+            cur.execute("SELECT * FROM payment_orders WHERE user_id=%s AND course_id=%s AND mode=%s AND created_at>=%s AND status='pending' AND expires_at>now() " + title_filter + " ORDER BY created_at DESC LIMIT 1", (buyer['id'], cid, config['mode'], gst_effective_at()))
             row = cur.fetchone()
         if not row:
             cur.execute("SELECT * FROM courses WHERE id=%s AND archived=false AND status='published' FOR SHARE", (cid,))
@@ -294,18 +301,20 @@ def create(actor, body, as_admin=False):
                 if not has_course_reg: raise ApiError(409, 'Active course enrollment is required before registering for Programme+')
                 cur.execute("SELECT 1 FROM payment_orders WHERE user_id=%s AND course_id=%s AND course_title LIKE 'Programme+ · %%' AND mode=%s AND status IN ('paid','partially_refunded')", (buyer['id'], cid, config['mode']))
                 if cur.fetchone(): raise ApiError(409, 'You already have Programme+ access for this course')
-                price = amounts(programme_plus_price_paise(), 0)
+                price = amounts(programme_plus_price_paise(), 0, GST_TAX_BPS)
                 order_title = PROGRAMME_PLUS_PREFIX + course['title']
             else:
                 if has_course_reg: raise ApiError(409, 'You already have access to this course')
-                price = amounts(int(course['marked_price_paise']), course['discount_bps'])
+                price = amounts(int(course['marked_price_paise']), course['discount_bps'], GST_TAX_BPS)
                 if price['total_paise'] < 100: raise ApiError(400, 'This course does not require online payment')
                 order_title = course['title']
+            # Persist tax-inclusive total_paise in existing payment_orders schema without altering DB constraints.
+            stored_marked = price['total_paise'] + price['discount_paise']
             cur.execute('''INSERT INTO payment_orders(id,request_id,user_id,course_id,course_title,buyer_name,buyer_email,
                 marked_price_paise,discount_bps,discount_paise,total_paise,mode,created_by)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *''',
                 (str(uuid.uuid4()), rid, buyer['id'], cid, order_title, buyer['name'] or 'Learner', buyer['email'],
-                 price['marked_price_paise'], price['discount_bps'], price['discount_paise'], price['total_paise'], config['mode'], actor['id']))
+                 stored_marked, price['discount_bps'], price['discount_paise'], price['total_paise'], config['mode'], actor['id']))
             row = cur.fetchone()
     # Persist receipt before the external call. If multiple providers are enabled without an explicit
     # selection, wait until checkout() chooses one rather than locking the pending order prematurely.

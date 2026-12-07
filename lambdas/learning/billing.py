@@ -27,6 +27,73 @@ def discount_basis_points(value):
 
 
 GST_TAX_BPS = 1800
+_DEFAULT_GST_EFFECTIVE_AT = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
+
+
+def gst_effective_at():
+    raw=(os.environ.get('GST_EFFECTIVE_AT') or '').strip()
+    if not raw: return _DEFAULT_GST_EFFECTIVE_AT
+    parsed=datetime.fromisoformat(raw.replace('Z','+00:00'))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _as_utc_datetime(val):
+    if isinstance(val,datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    if isinstance(val,str) and val.strip():
+        try:
+            parsed=datetime.fromisoformat(val.strip().replace('Z','+00:00'))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def unbundle_gst(total_paise, tax_bps=GST_TAX_BPS):
+    total=int(total_paise)
+    if total<=0 or tax_bps<=0:
+        return total,0
+    approx=int((Decimal(total)*10000/(10000+tax_bps)).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+    for cand in range(max(0,approx-2),approx+3):
+        tax=int((Decimal(cand)*tax_bps/10000).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+        if cand+tax==total:
+            return cand,tax
+    return None,0
+
+
+def order_gst_breakdown(row):
+    """Reconstruct base price, subtotal, and GST from existing DB columns without schema changes."""
+    marked_stored=int(row.get('marked_price_paise') or 0)
+    discount_bps=int(row.get('discount_bps') or 0)
+    discount_paise=int(row.get('discount_paise') or 0)
+    total_paise=int(row.get('total_paise') or 0)
+
+    if row.get('tax_paise') is not None or row.get('tax_bps') is not None:
+        tax_bps=int(row.get('tax_bps') or 0)
+        tax_paise=int(row.get('tax_paise') or 0)
+        subtotal_paise=int(row['subtotal_paise']) if row.get('subtotal_paise') is not None else total_paise-tax_paise
+        base_marked=subtotal_paise+discount_paise if tax_paise>0 and marked_stored==total_paise+discount_paise else marked_stored
+        return {'marked_price_paise':base_marked,'subtotal_paise':subtotal_paise,
+                'tax_bps':tax_bps,'tax_percentage':tax_bps/100,'tax_paise':tax_paise}
+
+    created_utc=_as_utc_datetime(row.get('created_at'))
+    is_eligible=(
+        not bool(row.get('demo',False))
+        and row.get('fee_installment_id') is None
+        and created_utc is not None
+        and created_utc>=gst_effective_at()
+    )
+    if is_eligible:
+        subtotal,tax=unbundle_gst(total_paise,GST_TAX_BPS)
+        if subtotal is not None:
+            base_marked=subtotal+discount_paise
+            expected_discount=int((Decimal(base_marked)*discount_bps/10000).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+            if discount_bps==0 or expected_discount==discount_paise:
+                return {'marked_price_paise':base_marked,'subtotal_paise':subtotal,
+                        'tax_bps':GST_TAX_BPS,'tax_percentage':GST_TAX_BPS/100,'tax_paise':tax}
+
+    return {'marked_price_paise':marked_stored,'subtotal_paise':marked_stored-discount_paise,
+            'tax_bps':0,'tax_percentage':0.0,'tax_paise':0}
 
 
 def amounts(marked, bps, tax_bps=0):
@@ -173,12 +240,13 @@ def invoice_pdf(actor,oid):
 
     created_at=row.get('created_at')
     created_str=created_at.strftime('%d %B %Y') if hasattr(created_at,'strftime') else str(created_at or '')
-    marked_paise=int(row.get('marked_price_paise') or 0)
+    gst=order_gst_breakdown(row)
+    marked_paise=gst['marked_price_paise']
     discount_bps=int(row.get('discount_bps') or 0)
     discount_paise=int(row.get('discount_paise') or 0)
-    subtotal_paise=int(row['subtotal_paise']) if row.get('subtotal_paise') is not None else marked_paise-discount_paise
-    tax_bps=int(row.get('tax_bps') or 0)
-    tax_paise=int(row.get('tax_paise') or 0)
+    subtotal_paise=gst['subtotal_paise']
+    tax_bps=gst['tax_bps']
+    tax_paise=gst['tax_paise']
     total_paise=int(row.get('total_paise') or (subtotal_paise+tax_paise))
     refunded_paise=int(row.get('refunded_paise') or 0)
 

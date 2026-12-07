@@ -30,7 +30,7 @@ def pay(data,monkeypatch):
         raise AssertionError(path)
     monkeypatch.setattr(payments,'provider',provider)
     order=payments.create(data['student'],{'course_id':data['course'],'request_id':str(uuid.uuid4())})
-    payment={'id':'pay_'+uuid.uuid4().hex,'order_id':order['provider_order_id'],'status':'captured','captured':True,'amount':9000,'currency':'INR','amount_refunded':0}
+    payment={'id':'pay_'+uuid.uuid4().hex,'order_id':order['provider_order_id'],'status':'captured','captured':True,'amount':10620,'currency':'INR','amount_refunded':0}
     return data,order,payment,cfg,calls
 
 
@@ -77,12 +77,12 @@ def test_refunds_monotonic_and_preserve_manual_grants(pay):
     payments.apply_payment(p)
     assert payments.apply_payment({**p,'amount_refunded':100})['status']=='partially_refunded'
     assert registration(d)['status']=='registered'
-    assert payments.apply_payment({**p,'amount_refunded':9000,'status':'refunded'})['status']=='refunded'
+    assert payments.apply_payment({**p,'amount_refunded':10620,'status':'refunded'})['status']=='refunded'
     assert registration(d)['status']=='dropped'
     assert payments.apply_payment(p)['status']=='refunded'
     assert registration(d)['status']=='dropped'
     execute_query("UPDATE course_registrations SET status='registered',source='admin' WHERE user_id=%s AND course_id=%s",(d['student']['id'],d['course']),fetch='none')
-    payments.apply_payment({**p,'amount_refunded':9000,'status':'refunded'})
+    payments.apply_payment({**p,'amount_refunded':10620,'status':'refunded'})
     assert registration(d)['status']=='registered'
 
 
@@ -103,7 +103,7 @@ def test_test_mode_requires_allowlist_and_idempotent_snapshot(pay):
     row=execute_query('SELECT request_id FROM payment_orders WHERE id=%s',(o['id'],),fetch='one')
     execute_query('UPDATE courses SET marked_price_paise=20000 WHERE id=%s',(d['course'],),fetch='none')
     retry=payments.create(d['student'],{'course_id':d['course'],'request_id':str(row['request_id'])})
-    assert retry['id']==o['id'] and retry['total_paise']==9000
+    assert retry['id']==o['id'] and retry['subtotal_paise']==9000 and retry['tax_paise']==1620 and retry['total_paise']==10620
     with pytest.raises(ApiError):payments.create(d['teacher'],{'course_id':d['course'],'request_id':str(uuid.uuid4())})
     assert sum(1 for m,path in calls if m=='POST')==1
 

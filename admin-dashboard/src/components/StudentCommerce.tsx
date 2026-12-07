@@ -138,6 +138,12 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                   <dt>Discount ({order.discount_bps / 100}%)</dt>
                   <dd>−{money(order.discount_paise)}</dd>
                 </div>
+                {(order.tax_paise ?? 0) > 0 && (
+                  <div className="flex justify-between">
+                    <dt>GST ({order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}%)</dt>
+                    <dd>{money(order.tax_paise!)}</dd>
+                  </div>
+                )}
                 <div className="flex justify-between border-t pt-3 text-lg font-semibold">
                   <dt>Total</dt>
                   <dd>{money(order.total_paise)}</dd>

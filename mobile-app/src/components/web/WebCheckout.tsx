@@ -202,12 +202,26 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
         <View style={{ gap: 10 }}>
           <Line label={order.product_type === 'programme_plus' ? 'Programme+ fee' : 'Course fee'} value={formatPaise(order.marked_price_paise)} />
           {order.discount_paise > 0 ? <Line label={`Discount (${order.discount_bps / 100}%)`} value={`− ${formatPaise(order.discount_paise)}`} accent /> : null}
+          {(order.tax_paise ?? 0) > 0 ? (
+            <>
+              {order.discount_paise > 0 ? (
+                <Line label="Subtotal" value={formatPaise(order.subtotal_paise ?? order.marked_price_paise - order.discount_paise)} />
+              ) : null}
+              <Line label={`GST (${order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}%)`} value={formatPaise(order.tax_paise!)} />
+            </>
+          ) : null}
         </View>
         <View style={styles.totalRow}>
           <Text style={styles.totalLabel}>{order.status === 'paid' ? 'Paid' : 'Total'}</Text>
           <Text style={styles.total}>{formatPaise(order.total_paise)}</Text>
         </View>
-        <Text style={styles.footnote}>{order.demo ? 'No tax is calculated on demo orders.' : 'Displayed total is the amount payable. Receipt is not a GST tax invoice.'}</Text>
+        <Text style={styles.footnote}>
+          {order.demo
+            ? 'No tax is calculated on demo orders.'
+            : (order.tax_paise ?? 0) > 0
+              ? `Includes ${order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}% GST. Displayed total is the amount payable.`
+              : 'Displayed total is the amount payable. Receipt is not a GST tax invoice.'}
+        </Text>
 
         {pending && !order.demo && onPay ? (
           <Button label={payLabel} leadingIcon="lock-closed" onPress={onPay} busy={props.paying} block />

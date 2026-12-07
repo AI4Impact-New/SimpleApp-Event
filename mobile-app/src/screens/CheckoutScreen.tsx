@@ -309,9 +309,23 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
           {order.discount_paise > 0 ? (
             <Row label={`Discount (${order.discount_bps / 100}%)`} value={`− ${formatPaise(order.discount_paise)}`} />
           ) : null}
+          {(order.tax_paise ?? 0) > 0 ? (
+            <>
+              {order.discount_paise > 0 ? (
+                <Row label="Subtotal" value={formatPaise(order.subtotal_paise ?? order.marked_price_paise - order.discount_paise)} />
+              ) : null}
+              <Row label={`GST (${order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}%)`} value={formatPaise(order.tax_paise!)} />
+            </>
+          ) : null}
           <View style={styles.divider} />
           <Row label="Total" value={formatPaise(order.total_paise)} bold />
-          <Text style={styles.muted}>{order.demo ? 'No tax is calculated on demo orders.' : 'Displayed total is the amount payable. Receipt is not a GST tax invoice.'}</Text>
+          <Text style={styles.muted}>
+            {order.demo
+              ? 'No tax is calculated on demo orders.'
+              : (order.tax_paise ?? 0) > 0
+                ? `Includes ${order.tax_percentage ?? (order.tax_bps ?? 1800) / 100}% GST. Displayed total is the amount payable.`
+                : 'Displayed total is the amount payable. Receipt is not a GST tax invoice.'}
+          </Text>
         </View>
 
         <View style={[styles.card, order.status === 'paid' && { borderColor: colors.success, borderWidth: 1 }]}>

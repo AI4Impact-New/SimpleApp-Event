@@ -145,8 +145,10 @@ for (const fallback of [false, true]) test(`protected playback keeps the moving 
     if (pathname === `/learning/courses/${cid}` || pathname === `/learning/courses/${cid}/progress`) json = { course: { id: cid, title: 'Video QA' }, classes: [lesson], completion: { progress_percentage: 0 } };
     if (pathname === `/learning/classes/${eid}/playback`) {
       sessions++;
-      json = { url: 'https://video.example.invalid/test.mp4', session_id: `session-${sessions}`, expires_in: sessions === 1 ? 8 : 900, duration_seconds: 120, resume_seconds: 0,
-        watermark: { company: 'AI4Impact', student_id: 'verified-student-123', email: 'learner@example.com', move_interval_seconds: 25 } };
+      json = {
+        url: 'https://video.example.invalid/test.mp4', session_id: `session-${sessions}`, expires_in: sessions === 1 ? 8 : 900, duration_seconds: 120, resume_seconds: 0,
+        watermark: { company: 'AI4Impact', student_id: 'verified-student-123', email: 'learner@example.com', move_interval_seconds: 25 }
+      };
     }
     if (pathname.endsWith('/progress') && route.request().method() === 'POST') json = { watched_seconds: 0, completed: false, progress_percentage: 0, duration_seconds: 120 };
     await route.fulfill({ json });
@@ -181,7 +183,7 @@ for (const fallback of [false, true]) test(`protected playback keeps the moving 
   await expect.poll(async () => {
     const paused = await page.locator('video').evaluate((el: HTMLVideoElement) => el.paused);
     if (paused) {
-      await page.getByRole('button', { name: 'Play', exact: true }).last().click().catch(() => {});
+      await page.getByRole('button', { name: 'Play', exact: true }).last().click().catch(() => { });
     }
     return paused;
   }, { timeout: 10_000 }).toBe(false);
@@ -229,20 +231,25 @@ for (const verified of [true, false]) test(`password recovery gives accurate gui
   }
 });
 
-async function protectedScrubPlayer(page: Page, posts: Array<{event:string;position_seconds:number}>) {
+async function protectedScrubPlayer(page: Page, posts: Array<{ event: string; position_seconds: number }>) {
   await seed(page);
   await spaFallback(page);
   await page.route('https://*.execute-api.ap-south-1.amazonaws.com/**', async route => {
     const pathname = new URL(route.request().url()).pathname;
     let json: unknown = [];
-    const lesson = { id: eid, course_id: cid, title: 'Scrubbing QA', class_type: 'recorded', duration_seconds: 120,
-      sort_order: 0, access_state: 'available', video_status: 'ready', watched_seconds: 4.8 };
+    const lesson = {
+      id: eid, course_id: cid, title: 'Scrubbing QA', class_type: 'recorded', duration_seconds: 120,
+      sort_order: 0, access_state: 'available', video_status: 'ready', watched_seconds: 4.8
+    };
     if (pathname === '/users/me') json = { id: cid, email: 'qa@example.invalid', name: 'QA learner', user_type: 'professional', designation: 'Engineer', company: 'QA' };
     if (pathname === `/learning/courses/${cid}` || pathname === `/learning/courses/${cid}/progress`) json = {
-      course: { id: cid, title: 'QA course' }, classes: [lesson], completion: { progress_percentage: 0 } };
-    if (pathname.endsWith('/playback')) json = { url: 'https://video.example.invalid/scrubbing.mp4', session_id: aid,
+      course: { id: cid, title: 'QA course' }, classes: [lesson], completion: { progress_percentage: 0 }
+    };
+    if (pathname.endsWith('/playback')) json = {
+      url: 'https://video.example.invalid/scrubbing.mp4', session_id: aid,
       expires_in: 900, duration_seconds: 120, resume_seconds: 2, watched_seconds: 4.8, completed: false,
-      watermark: { company: 'AI4Impact', student_id: cid, email: 'learner@example.com', move_interval_seconds: 25 } };
+      watermark: { company: 'AI4Impact', student_id: cid, email: 'learner@example.com', move_interval_seconds: 25 }
+    };
     if (pathname.endsWith('/progress') && route.request().method() === 'POST') {
       posts.push(route.request().postDataJSON());
       json = { class_id: eid, watched_seconds: 4.8, duration_seconds: 120, progress_percentage: 4, completed: false };
@@ -254,8 +261,10 @@ async function protectedScrubPlayer(page: Page, posts: Array<{event:string;posit
     const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers()['range'] || '');
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(Number(range[2]), clip.length - 1) : clip.length - 1;
-    return route.fulfill({ status: range ? 206 : 200, body: clip.subarray(start, end + 1), contentType: 'video/mp4',
-      headers: { 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes ${start}-${end}/${clip.length}` } : {}) } });
+    return route.fulfill({
+      status: range ? 206 : 200, body: clip.subarray(start, end + 1), contentType: 'video/mp4',
+      headers: { 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes ${start}-${end}/${clip.length}` } : {}) }
+    });
   });
   await page.goto(`/learning/courses/${cid}/lectures/${eid}`);
   await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2);
@@ -264,7 +273,7 @@ async function protectedScrubPlayer(page: Page, posts: Array<{event:string;posit
 
 test('mouse drag, keyboard seek, skip buttons and 2x preserve unique watched progress', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const posts: Array<{event:string;position_seconds:number}> = [];
+  const posts: Array<{ event: string; position_seconds: number }> = [];
   await protectedScrubPlayer(page, posts);
   const slider = page.getByRole('slider', { name: 'Seek', exact: true });
   const bounds = (await slider.boundingBox())!;
@@ -288,37 +297,37 @@ test('mouse drag, keyboard seek, skip buttons and 2x preserve unique watched pro
   await expect(page.locator('video')).toHaveJSProperty('playbackRate', 2);
   await slider.focus();
   await page.keyboard.press('Home');
-  await expect.poll(() => page.locator('video').evaluate((v:HTMLVideoElement) => v.currentTime)).toBeLessThan(1);
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThan(1);
   await page.keyboard.press('End');
-  await expect.poll(() => page.locator('video').evaluate((v:HTMLVideoElement) => v.currentTime)).toBeGreaterThan(118);
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(118);
   await page.getByRole('button', { name: 'Back 10 seconds', exact: true }).click();
-  await expect.poll(() => page.locator('video').evaluate((v:HTMLVideoElement) => v.currentTime)).toBeLessThan(111);
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThan(111);
   await page.getByRole('button', { name: 'Forward 10 seconds', exact: true }).click();
-  await expect.poll(() => page.locator('video').evaluate((v:HTMLVideoElement) => v.currentTime)).toBeGreaterThan(118);
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(118);
   await expect(page.getByText(/4% watched \(/)).toBeVisible();
 });
 
 test.describe('touch scrubbing', () => {
   test.use({ hasTouch: true });
   test('commits one seek at touch release and leaves watch credit unchanged', async ({ page }) => {
-    const posts: Array<{event:string;position_seconds:number}> = [];
+    const posts: Array<{ event: string; position_seconds: number }> = [];
     await protectedScrubPlayer(page, posts);
     const bounds = (await page.getByRole('slider', { name: 'Seek', exact: true }).boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
-    const point = (ratio:number) => ({ x: bounds.x + bounds.width * ratio, y: bounds.y + bounds.height / 2 });
+    const point = (ratio: number) => ({ x: bounds.x + bounds.width * ratio, y: bounds.y + bounds.height / 2 });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(0.2)] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(0.8)] });
     expect(posts.filter(p => p.event === 'seek')).toHaveLength(0);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect.poll(() => posts.filter(p => p.event === 'seek').length).toBe(1);
-    await expect.poll(() => page.locator('video').evaluate((v:HTMLVideoElement) => v.currentTime)).toBeGreaterThan(88);
+    await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(88);
     await expect(page.getByText(/4% watched \(/)).toBeVisible();
     await cdp.detach();
   });
 });
 
 test('settings gear offers playback speeds with selection, keyboard and fullscreen support', async ({ page }) => {
-  const posts: Array<{event:string;position_seconds:number}> = [];
+  const posts: Array<{ event: string; position_seconds: number }> = [];
   await protectedScrubPlayer(page, posts);
   const settings = page.getByRole('button', { name: 'Settings', exact: true });
   await expect(page.getByRole('menu')).toHaveCount(0);
@@ -378,18 +387,18 @@ test('Home and My learning previews do not initialize course access windows', as
     const pathname = new URL(route.request().url()).pathname;
     let json: unknown = [];
     if (pathname === '/users/me') json = { id: cid, email: 'qa@example.invalid', name: 'QA learner', user_type: 'professional', designation: 'Engineer', company: 'QA' };
-    if (pathname === '/me/learning') json = ids.map((id,i) => ({id,title:`Unopened course ${i+1}`,registration_status:'registered',total_recorded_lectures:1,completed_lectures:0}));
+    if (pathname === '/me/learning') json = ids.map((id, i) => ({ id, title: `Unopened course ${i + 1}`, registration_status: 'registered', total_recorded_lectures: 1, completed_lectures: 0 }));
     if (ids.some(id => pathname === `/learning/courses/${id}`)) {
-      const id=pathname.split('/').at(-1)!; opened.push(id);
-      json={course:{id,title:'Unopened'},classes:[],completion:{progress_percentage:0,recorded_total:1,recorded_completed:0}};
+      const id = pathname.split('/').at(-1)!; opened.push(id);
+      json = { course: { id, title: 'Unopened' }, classes: [], completion: { progress_percentage: 0, recorded_total: 1, recorded_completed: 0 } };
     }
-    await route.fulfill({json});
+    await route.fulfill({ json });
   });
   await page.goto('/');
   await expect(page.getByText('Open course', { exact: true }).first()).toBeVisible();
   expect(opened).toEqual([]);
   await page.goto('/learning');
-  await expect(page.getByText('Unopened course 2',{exact:true}).last()).toBeVisible();
+  await expect(page.getByText('Unopened course 2', { exact: true }).last()).toBeVisible();
   await expect(page.getByText('Open course to see available lessons', { exact: true })).toHaveCount(2);
   expect(opened).toEqual([]);
   // Explicitly opening a course still loads its current server-authoritative detail.
@@ -400,45 +409,45 @@ test('Home and My learning previews do not initialize course access windows', as
 
 test('a replacement live poll accepts a new answer after the previous poll was answered', async ({ page }) => {
   await page.clock.install(); await seed(page); await spaFallback(page);
-  let active=1; let votes=0; const votedPolls:string[]=[];
-  const poll=(n:number) => ({id:n===1?cid:aid,event_id:eid,question:n===1?'First question':'Second question',status:'active',created_at:new Date().toISOString(),options:[{id:`answer-${n}`,poll_id:n===1?cid:aid,option_text:n===1?'First answer':'Second answer'}]});
-  await page.route('https://*.execute-api.ap-south-1.amazonaws.com/**',async route => {
-    const pathname=new URL(route.request().url()).pathname;
-    let json:unknown=[];
-    if(pathname==='/users/me')json={id:cid,email:'qa@example.invalid',name:'QA learner',user_type:'professional',designation:'Engineer',company:'QA'};
-    if(pathname==='/events')json=[{id:eid,name:'Live QA',status:'ongoing',visibility:'global',event_type:'online',start_time:new Date(Date.now()-600000).toISOString(),end_time:new Date(Date.now()+3600000).toISOString()}];
-    if(pathname==='/attendance')json=[{event_id:eid}];
-    if(pathname===`/events/${eid}/analytics`)json={event_id:eid,attendance_count:1,top_students:[],materials:{total:0},polls:{total_polls:2,total_votes:votes,participation_rate:50}};
-    if(pathname==='/polls')json=[poll(active)];
-    if(pathname.endsWith('/results'))json={results:[{option_id:'answer-1',option:'First answer',votes}]};
-    if(pathname.endsWith('/vote')){votes++;votedPolls.push(pathname.split('/')[2]);json={success:true};}
-    await route.fulfill({json});
+  let active = 1; let votes = 0; const votedPolls: string[] = [];
+  const poll = (n: number) => ({ id: n === 1 ? cid : aid, event_id: eid, question: n === 1 ? 'First question' : 'Second question', status: 'active', created_at: new Date().toISOString(), options: [{ id: `answer-${n}`, poll_id: n === 1 ? cid : aid, option_text: n === 1 ? 'First answer' : 'Second answer' }] });
+  await page.route('https://*.execute-api.ap-south-1.amazonaws.com/**', async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    let json: unknown = [];
+    if (pathname === '/users/me') json = { id: cid, email: 'qa@example.invalid', name: 'QA learner', user_type: 'professional', designation: 'Engineer', company: 'QA' };
+    if (pathname === '/events') json = [{ id: eid, name: 'Live QA', status: 'ongoing', visibility: 'global', event_type: 'online', start_time: new Date(Date.now() - 600000).toISOString(), end_time: new Date(Date.now() + 3600000).toISOString() }];
+    if (pathname === '/attendance') json = [{ event_id: eid }];
+    if (pathname === `/events/${eid}/analytics`) json = { event_id: eid, attendance_count: 1, top_students: [], materials: { total: 0 }, polls: { total_polls: 2, total_votes: votes, participation_rate: 50 } };
+    if (pathname === '/polls') json = [poll(active)];
+    if (pathname.endsWith('/results')) json = { results: [{ option_id: 'answer-1', option: 'First answer', votes }] };
+    if (pathname.endsWith('/vote')) { votes++; votedPolls.push(pathname.split('/')[2]); json = { success: true }; }
+    await route.fulfill({ json });
   });
   await page.goto('/events');
-  await page.getByRole('button',{name:'First answer',exact:true}).click();
+  await page.getByRole('button', { name: 'First answer', exact: true }).click();
   await expect(page.getByText(/you answered/)).toBeVisible();
-  active=2;
+  active = 2;
   await page.clock.fastForward(61_000);
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  await expect(page.getByText('Second question',{exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:/Second answer/})).toBeEnabled();
-  await page.getByRole('button',{name:/Second answer/}).click();
-  await expect.poll(() => votedPolls).toEqual([cid,aid]);
+  await expect(page.getByText('Second question', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Second answer/ })).toBeEnabled();
+  await page.getByRole('button', { name: /Second answer/ }).click();
+  await expect.poll(() => votedPolls).toEqual([cid, aid]);
 });
 
 test('course checkout restriction is visible inline in the browser', async ({ page }) => {
- await seed(page);await spaFallback(page);
- await page.route('https://*.execute-api.ap-south-1.amazonaws.com/**',async route=>{
-  const path=new URL(route.request().url()).pathname;let json:unknown=[];
-  if(path==='/users/me')json={id:cid,email:'qa@example.invalid',name:'QA',user_type:'professional',designation:'Engineer',company:'QA'};
-  if(path===`/courses/${cid}`)json={id:cid,title:'Payment restriction QA',slug:'qa',status:'published'};
-  if(path==='/billing/catalog')json=[{id:cid,marked_price_paise:10000,total_paise:9000,discount_paise:1000,discount_percentage:10}];
-  if(path==='/billing/orders')return route.fulfill({status:403,json:{error:'Checkout is currently available to authorized test accounts only'}});
-  await route.fulfill({json});
- });
- await page.goto(`/courses/${cid}`);
- await page.getByRole('button',{name:'Checkout',exact:true}).click();
- await expect(page.getByRole('alert')).toContainText('authorized test accounts only');
+  await seed(page); await spaFallback(page);
+  await page.route('https://*.execute-api.ap-south-1.amazonaws.com/**', async route => {
+    const path = new URL(route.request().url()).pathname; let json: unknown = [];
+    if (path === '/users/me') json = { id: cid, email: 'qa@example.invalid', name: 'QA', user_type: 'professional', designation: 'Engineer', company: 'QA' };
+    if (path === `/courses/${cid}`) json = { id: cid, title: 'Payment restriction QA', slug: 'qa', status: 'published' };
+    if (path === '/billing/catalog') json = [{ id: cid, marked_price_paise: 10000, total_paise: 9000, discount_paise: 1000, discount_percentage: 10 }];
+    if (path === '/billing/orders') return route.fulfill({ status: 403, json: { error: 'Checkout is currently available to authorized test accounts only' } });
+    await route.fulfill({ json });
+  });
+  await page.goto(`/courses/${cid}`);
+  await page.getByRole('button', { name: 'Checkout', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('authorized test accounts only');
 });
 
 test('student portal counts video playback, offers an extension and signs out after two idle hours', async ({ page }) => {

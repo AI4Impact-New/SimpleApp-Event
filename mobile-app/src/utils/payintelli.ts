@@ -46,6 +46,15 @@ function buildPayIntelliHtml(session: PayIntelliSessionConfig): string {
           window.ReactNativeWebView.postMessage(JSON.stringify(msg));
         }
       }
+      // AtomCheckoutService.openModal never invokes onSuccess; instead atomcheckout.js
+      // submits a POST form to returnUrl 100ms after submitForm, navigating away and
+      // cancelling any in-page setTimeout. Notify React Native synchronously so the host
+      // can wait for the POST to finish and close the WebView.
+      window.addEventListener('message', function (event) {
+        if (event && event.data && event.data.action === 'submitForm') {
+          post({ type: 'submitting' });
+        }
+      });
       var s = document.createElement('script');
       s.src = ${safeSdkUrl};
       s.onload = function () {
@@ -82,6 +91,98 @@ function buildPayIntelliHtml(session: PayIntelliSessionConfig): string {
 </html>`;
 }
 
+function extractAtomReturnUrl(payload: Record<string, unknown> | undefined): string {
+  if (!payload || typeof payload !== 'object') return '';
+  const dataObj =
+    payload.data && typeof payload.data === 'object' ? (payload.data as Record<string, unknown>) : {};
+  const merged = { ...payload, ...dataObj } as Record<string, unknown>;
+  const ntt = (merged.nttData || merged.ntt_data || merged.atom || merged.atomDetails || merged) as Record<
+    string,
+    unknown
+  >;
+  const raw = ntt?.returnUrl ?? ntt?.return_url ?? merged.returnUrl ?? merged.return_url ?? '';
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function buildAtomSubmitBridgeScript(returnUrl: string): string {
+  const safeReturnUrl = JSON.stringify(returnUrl).replace(/</g, '\\u003c');
+  return `(function () {
+    if (window.__piAtomSubmitBridge) return;
+    window.__piAtomSubmitBridge = true;
+    var submitted = false;
+    var ru = ${safeReturnUrl};
+
+    function notifyAndSubmit(merchId, encData) {
+      if (submitted) return;
+      submitted = true;
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'submitting' }));
+      }
+      var targetRu = ru;
+      if (!targetRu) {
+        var ruEl = document.getElementById('ru');
+        if (ruEl && ruEl.value) targetRu = ruEl.value.trim();
+      }
+      if (window.parent === window && targetRu && merchId && encData && !document.getElementById('resform')) {
+        var submitNow = function () {
+          if (!document.body || document.getElementById('resform')) return;
+          var form = document.createElement('form');
+          form.method = 'POST';
+          form.action = targetRu;
+          form.id = 'resform';
+          var m = document.createElement('input');
+          m.type = 'hidden';
+          m.name = 'merchId';
+          m.value = String(merchId);
+          var e = document.createElement('input');
+          e.type = 'hidden';
+          e.name = 'encData';
+          e.value = String(encData);
+          form.appendChild(m);
+          form.appendChild(e);
+          document.body.appendChild(form);
+          form.submit();
+        };
+        if (document.body) {
+          setTimeout(submitNow, 50);
+        } else {
+          document.addEventListener('DOMContentLoaded', submitNow);
+        }
+      }
+    }
+
+    // Case 1: Atom checkout-frame.jsp posts { action: 'submitForm', merchId, encData } to parent
+    window.addEventListener('message', function (event) {
+      if (!event || !event.data || event.data.action !== 'submitForm') return;
+      notifyAndSubmit(event.data.merchId, event.data.encData);
+    });
+
+    // Case 2: On mobile WebView (setSupportMultipleWindows=false), proceedNB.jsp navigates
+    // the top-level WebView instead of opening a popup, so processResponse.jsp has
+    // window.parent.opener === null and throws TypeError on opener.postMessage(...).
+    // Shim window.opener so processResponse.jsp hands us merchId + encData cleanly.
+    if (!window.opener && window.parent === window) {
+      try {
+        Object.defineProperty(window, 'opener', {
+          configurable: true,
+          get: function () {
+            return {
+              postMessage: function (raw) {
+                try {
+                  var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                  if (parsed && (parsed.encData || parsed.statusCode)) {
+                    notifyAndSubmit(parsed.merchId, parsed.encData);
+                  }
+                } catch (err) {}
+              }
+            };
+          }
+        });
+      } catch (err) {}
+    }
+  })(); true;`;
+}
+
 export async function openPayIntelli(
   session: PayIntelliSessionConfig,
   _fallbackCheckoutUrl?: string
@@ -89,13 +190,39 @@ export async function openPayIntelli(
   const payloadUrl = typeof session.payload?.checkout_url === 'string' ? session.payload.checkout_url : '';
   const hasUrlOnly = Boolean(payloadUrl && /^https?:\/\//i.test(payloadUrl) && !session.payload?.nttData);
 
+  const urlCompletionScript = `(function () {
+    if (window.__piCompletionObserver) return;
+    window.__piCompletionObserver = true;
+    var sent = false;
+    function check() {
+      if (sent || !document.body) return;
+      var text = document.body.innerText || '';
+      if (/payment\\s+successful/i.test(text)) {
+        sent = true;
+        setTimeout(function () {
+          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'success' }));
+        }, 1200);
+      } else if (/payment\\s+(declined|failed)/i.test(text)) {
+        sent = true;
+        setTimeout(function () {
+          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'failed', error: { description: 'Payment was declined or failed.' } }));
+        }, 1200);
+      }
+    }
+    var obs = new MutationObserver(check);
+    obs.observe(document.documentElement || document.body, { childList: true, subtree: true, characterData: true });
+    check();
+  })(); true;`;
+
+  const atomReturnUrl = extractAtomReturnUrl(session.payload);
   const res = await openPaymentWebView(
     hasUrlOnly
-      ? { title: 'PayIntelli Checkout', url: payloadUrl }
+      ? { title: 'PayIntelli Checkout', url: payloadUrl, injectedJavaScript: urlCompletionScript }
       : {
           title: 'PayIntelli Checkout',
           html: buildPayIntelliHtml(session),
           baseUrl: 'https://checkout.payintelli.com',
+          injectedJavaScriptBeforeContentLoaded: buildAtomSubmitBridgeScript(atomReturnUrl),
         }
   );
 

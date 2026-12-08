@@ -18,13 +18,16 @@ export type PaymentWebViewRequest = {
   html?: string;
   url?: string;
   baseUrl?: string;
+  injectedJavaScript?: string;
+  injectedJavaScriptBeforeContentLoaded?: string;
 };
 
 export type PaymentWebViewMessage =
   | { type: 'success'; data?: any }
   | { type: 'failed'; error?: any }
   | { type: 'error'; message?: string }
-  | { type: 'dismiss' };
+  | { type: 'dismiss' }
+  | { type: 'submitting' };
 
 type ActiveSession = {
   request: PaymentWebViewRequest;
@@ -56,21 +59,35 @@ export function PaymentWebViewHost() {
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [loading, setLoading] = useState(true);
   const settledRef = useRef(false);
+  const submittingRef = useRef(false);
+  const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSubmitTimer = () => {
+    if (submitTimerRef.current) {
+      clearTimeout(submitTimerRef.current);
+      submitTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     currentListener = (next) => {
+      clearSubmitTimer();
       settledRef.current = false;
+      submittingRef.current = false;
       setLoading(true);
       setSession(next);
     };
     return () => {
+      clearSubmitTimer();
       currentListener = null;
     };
   }, []);
 
   const finish = (msg: PaymentWebViewMessage) => {
     if (settledRef.current || !session) return;
+    clearSubmitTimer();
     settledRef.current = true;
+    submittingRef.current = false;
     const resolve = session.resolve;
     if (pendingResolve === resolve) pendingResolve = null;
     setSession(null);
@@ -78,9 +95,21 @@ export function PaymentWebViewHost() {
   };
 
   const handleMessage = (event: WebViewMessageEvent) => {
+    if (__DEV__) {
+      console.log('[PaymentWebView] message:', event.nativeEvent.data);
+    }
     try {
       const parsed = JSON.parse(event.nativeEvent.data) as PaymentWebViewMessage;
       if (parsed && typeof parsed.type === 'string') {
+        if (parsed.type === 'submitting') {
+          submittingRef.current = true;
+          clearSubmitTimer();
+          // Fallback in case onLoadEnd does not fire after the form POST.
+          submitTimerRef.current = setTimeout(() => {
+            finish({ type: 'success' });
+          }, 3000);
+          return;
+        }
         finish(parsed);
       }
     } catch {
@@ -88,8 +117,25 @@ export function PaymentWebViewHost() {
     }
   };
 
+  const maybeFinishFromReturnUrl = (url: string): boolean => {
+    if (!url || !/[?&]payment_provider=payintelli\b/i.test(url)) return false;
+    if (/[?&]payment_status=cancelled\b/i.test(url)) {
+      finish({ type: 'dismiss' });
+      return true;
+    }
+    if (/[?&]payment_status=failed\b/i.test(url)) {
+      finish({ type: 'failed', error: { description: 'Payment was declined or failed.' } });
+      return true;
+    }
+    finish({ type: 'success' });
+    return true;
+  };
+
   const handleShouldStartLoad = (navState: { url: string }) => {
     const { url } = navState;
+    if (maybeFinishFromReturnUrl(url)) {
+      return false;
+    }
     if (!url || url === 'about:blank' || /^https?:\/\//i.test(url)) {
       return true;
     }
@@ -127,9 +173,48 @@ export function PaymentWebViewHost() {
                   : { uri: session.request.url || 'about:blank' }
               }
               onMessage={handleMessage}
-              onLoadEnd={() => setLoading(false)}
-              onError={() => finish({ type: 'error', message: 'Could not load secure checkout.' })}
+              onLoadEnd={(e) => {
+                setLoading(false);
+                if (__DEV__) {
+                  console.log('[PaymentWebView] loadEnd:', e.nativeEvent?.url, 'submitting=', submittingRef.current);
+                }
+                if (submittingRef.current) {
+                  clearSubmitTimer();
+                  submitTimerRef.current = setTimeout(() => {
+                    finish({ type: 'success' });
+                  }, 300);
+                }
+              }}
+              onNavigationStateChange={(navState) => {
+                if (__DEV__) {
+                  console.log('[PaymentWebView] nav:', navState.url, 'loading=', navState.loading);
+                }
+                if (maybeFinishFromReturnUrl(navState.url)) return;
+                if (
+                  !submittingRef.current &&
+                  /^https:\/\/checkout-api[^/]*\.payintelli\.com\//i.test(navState.url)
+                ) {
+                  submittingRef.current = true;
+                  clearSubmitTimer();
+                  submitTimerRef.current = setTimeout(() => {
+                    finish({ type: 'success' });
+                  }, 3000);
+                }
+              }}
+              onHttpError={(e) => {
+                if (__DEV__) {
+                  console.warn('[PaymentWebView] httpError:', e.nativeEvent?.statusCode, e.nativeEvent?.url);
+                }
+              }}
+              onError={(e) => {
+                if (__DEV__) {
+                  console.warn('[PaymentWebView] error:', e.nativeEvent);
+                }
+                finish({ type: 'error', message: 'Could not load secure checkout.' });
+              }}
               onShouldStartLoadWithRequest={handleShouldStartLoad}
+              injectedJavaScript={session.request.injectedJavaScript}
+              injectedJavaScriptBeforeContentLoaded={session.request.injectedJavaScriptBeforeContentLoaded}
               originWhitelist={['*']}
               javaScriptEnabled
               domStorageEnabled

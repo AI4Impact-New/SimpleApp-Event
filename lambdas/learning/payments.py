@@ -203,6 +203,11 @@ def _order_provider(row):
     return None
 
 
+def _student_checkout_base():
+    base = os.environ.get('STUDENT_CHECKOUT_URL', '').strip().rstrip('/')
+    return base or 'https://learn.ai4impact.in/checkout'
+
+
 def response(row, provider_name=None):
     is_programme = is_programme_order(row)
     existing = _order_provider(row)
@@ -223,7 +228,7 @@ def response(row, provider_name=None):
         'provider': resolved,
         'payment_provider': 'PayIntelli' if resolved == 'payintelli' else 'Razorpay',
         'available_providers': available_providers(),
-        'checkout_url': os.environ.get('STUDENT_CHECKOUT_URL', 'https://main.d26ztc5gxt79re.amplifyapp.com/checkout') + '/' + str(row['id']),
+        'checkout_url': _student_checkout_base() + '/' + str(row['id']),
         'invoice_url': '/billing/orders/' + str(row['id']) + '/invoice',
         'notice': 'Test payment. No real money is collected.' if row['mode'] == 'test' else (
             'Programme+ access is granted after payment capture is verified.' if is_programme
@@ -323,9 +328,9 @@ def get(actor, oid):
 
 
 def _payintelli_urls(order_id, config):
-    checkout_base = (config.get('checkout_page_url') or os.environ.get('STUDENT_CHECKOUT_URL') or '').strip().rstrip('/')
-    success_url = f'{checkout_base}/{order_id}?payment_provider=payintelli' if checkout_base else ''
-    cancel_url = f'{checkout_base}/{order_id}?payment_provider=payintelli&payment_status=cancelled' if checkout_base else ''
+    checkout_base = _student_checkout_base()
+    success_url = f'{checkout_base}/{order_id}?payment_provider=payintelli'
+    cancel_url = f'{success_url}&payment_status=cancelled'
     webhook_url = (config.get('webhook_url') or os.environ.get('PAYINTELLI_WEBHOOK_URL') or '').strip()
     if not webhook_url:
         api_base = (os.environ.get('AI4IMPACT_API_URL') or os.environ.get('API_BASE_URL') or '').strip().rstrip('/')

@@ -178,7 +178,7 @@ resource "aws_lambda_function" "learning" {
       PAYINTELLI_SECRET_ARN           = aws_secretsmanager_secret.payintelli.arn
       PAYINTELLI_BASE_URL             = var.payintelli_base_url
       PAYINTELLI_WEBHOOK_URL          = "${aws_apigatewayv2_api.main.api_endpoint}/webhooks/payintelli"
-      STUDENT_CHECKOUT_URL            = "${local.student_portal_public_url}/checkout"
+      STUDENT_CHECKOUT_URL            = "https://learn.ai4impact.in/checkout"
       CHECKOUT_PAGE_URL               = "https://admin.ai4impact.in/checkout"
     })
   }

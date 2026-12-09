@@ -218,6 +218,10 @@ def test_paid_receipt_pdf_modern_dark_header_excludes_test_banner(monkeypatch):
     text=_pdf_text(pdf)
     assert pdf.startswith(b'%PDF-') and b'/Subtype /Image' in pdf
     assert b'PAYMENT RECEIPT' in text and b'53,100.00' in text and b'GST' in text
+    assert b'Samagyaan Data Solutions Pvt. Ltd.' in text
+    assert b'U74999TG2018PTC125732' in text
+    assert b'PLOT NO 2, SURVEY NO. 101/A, PEERANCHERUVU, HYDERABAD' in text
+    assert b'36ABACS5983Q1ZG' in text
     assert b'Test payment' not in text and b'No real money' not in text
 
 

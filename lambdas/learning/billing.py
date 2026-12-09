@@ -261,10 +261,11 @@ def invoice_pdf(actor,oid):
     pdf.drawImage(str(logo_path),40,h-76,44,44,mask='auto')
     pdf.setFillColor(colors.white)
     pdf.setFont('Helvetica-Bold',20)
-    pdf.drawString(96,h-52,'AI4Impact')
+    pdf.drawString(96,h-50,'AI4Impact')
     pdf.setFillColor(slate_400)
-    pdf.setFont('Helvetica',9)
-    pdf.drawString(96,h-68,'learn.ai4impact.in')
+    pdf.setFont('Helvetica',8.5)
+    pdf.drawString(96,h-65,'Samagyaan Data Solutions Pvt. Ltd. · learn.ai4impact.in')
+    pdf.drawString(96,h-77,'CIN: U74999TG2018PTC125732')
 
     doc_title='DEMO / PRO FORMA INVOICE' if is_demo else ('PAYMENT RECEIPT' if status in ('paid','partially_refunded','refunded') else 'ORDER SUMMARY')
     pdf.setFillColor(colors.white)
@@ -294,14 +295,19 @@ def invoice_pdf(actor,oid):
     pdf.setFont('Helvetica-Bold',8)
     pdf.drawCentredString(pill_x+pill_w/2,pill_y+6,pill_label)
 
-    # 2-Column Metadata Card
+    # 2-Column Metadata Card (Billed To + Issued By | Receipt Details)
     card_top=h-132
     left_x=56
-    right_label_x=298
+    right_label_x=312
     right_val_x=w-56
-    name_lines=simpleSplit(str(row.get('buyer_name') or 'Learner'),'Helvetica-Bold',11,222)
-    email_lines=simpleSplit(str(row.get('buyer_email') or ''),'Helvetica',9.5,222)
-    left_h=18+len(name_lines)*15+len(email_lines)*13+6
+    name_lines=simpleSplit(str(row.get('buyer_name') or 'Learner'),'Helvetica-Bold',11,236) or ['Learner']
+    email_lines=simpleSplit(str(row.get('buyer_email') or ''),'Helvetica',9.5,236)
+    company_name='Samagyaan Data Solutions Pvt. Ltd.'
+    company_cin='CIN: U74999TG2018PTC125732'
+    company_addr='PLOT NO 2, SURVEY NO. 101/A, PEERANCHERUVU, HYDERABAD'
+    company_gst='GST No.: 36ABACS5983Q1ZG'
+    addr_lines=simpleSplit(company_addr,'Helvetica',8.5,236) or [company_addr]
+    left_h=18+len(name_lines)*15+len(email_lines)*13+14+14+13+12+len(addr_lines)*12+16
 
     gateway='Demo Checkout' if is_demo else str(row.get('payment_provider') or 'Online')
     detail_rows=[('Date',created_str),('Order Ref',str(row['id'])),('Gateway',gateway)]
@@ -310,7 +316,8 @@ def invoice_pdf(actor,oid):
     wrapped_details=[]
     right_h=18
     for lbl,val in detail_rows:
-        vlines=simpleSplit(val,'Helvetica',8.5,172) or ['']
+        fnt='Helvetica-Bold' if lbl=='Order Ref' else 'Helvetica'
+        vlines=simpleSplit(val,fnt,8.5,175) or ['']
         wrapped_details.append((lbl,vlines))
         right_h+=len(vlines)*13+2
 
@@ -336,6 +343,25 @@ def invoice_pdf(actor,oid):
     for line in email_lines:
         pdf.drawString(left_x,ly,line)
         ly-=13
+
+    ly-=10
+    pdf.setFillColor(slate_500)
+    pdf.setFont('Helvetica-Bold',8)
+    pdf.drawString(left_x,ly,'ISSUED BY')
+    ly-=14
+    pdf.setFillColor(slate_900)
+    pdf.setFont('Helvetica-Bold',9.5)
+    pdf.drawString(left_x,ly,company_name)
+    ly-=13
+    pdf.setFillColor(slate_600)
+    pdf.setFont('Helvetica',8.5)
+    pdf.drawString(left_x,ly,company_cin)
+    ly-=12
+    for line in addr_lines:
+        pdf.drawString(left_x,ly,line)
+        ly-=12
+    pdf.drawString(left_x,ly,company_gst)
+    ly-=12
 
     ry=card_top-20
     pdf.setFillColor(slate_500)
@@ -484,14 +510,17 @@ def invoice_pdf(actor,oid):
     # Footer
     pdf.setStrokeColor(border_col)
     pdf.setLineWidth(0.75)
-    pdf.line(40,52,w-40,52)
+    pdf.line(40,74,w-40,74)
     pdf.setFillColor(slate_500)
     pdf.setFont('Helvetica',8)
-    pdf.drawString(40,36,'AI4Impact · learn.ai4impact.in')
+    pdf.drawString(40,60,'Samagyaan Data Solutions Pvt. Ltd. · CIN: U74999TG2018PTC125732')
+    pdf.drawString(40,47,'Regd. Office: PLOT NO 2, SURVEY NO. 101/A, PEERANCHERUVU, HYDERABAD')
+    pdf.drawString(40,34,'GST No.: 36ABACS5983Q1ZG')
     footer_right='Demo document · Not a GST tax invoice' if is_demo else (
         'System-generated payment receipt · Includes GST' if tax_paise>0 else 'System-generated payment receipt'
     )
-    pdf.drawRightString(w-40,36,footer_right)
+    pdf.drawRightString(w-40,60,footer_right)
+    pdf.drawRightString(w-40,47,'AI4Impact · learn.ai4impact.in')
 
     pdf.showPage()
     pdf.save()

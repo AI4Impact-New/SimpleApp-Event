@@ -418,8 +418,8 @@ export function ProgrammePlusCheckoutScreen({
                 {paying
                   ? 'Opening secure checkout…'
                   : order?.mode === 'test'
-                    ? 'Pay securely via PayIntelli · TEST'
-                    : 'Pay securely via PayIntelli'}
+                    ? 'Complete your payment · TEST'
+                    : 'Complete your payment'}
               </Text>
             </Pressable>
           ) : null}

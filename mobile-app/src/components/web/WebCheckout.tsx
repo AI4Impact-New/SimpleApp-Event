@@ -193,7 +193,7 @@ function SummaryCard(props: WebCheckoutProps & { order: DemoOrder; wide: boolean
   const canPayIntelli = canPayWithProvider(order, 'payintelli') && !!props.onPayPayIntelli;
   // Gateway is chosen by the backend, so the label never names a provider.
   const onPay = canPayIntelli ? props.onPayPayIntelli : canRazorpay ? props.onPay : undefined;
-  const payLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Complete Payment · TEST' : 'Complete Payment';
+  const payLabel = props.paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Complete your payment · TEST' : 'Complete your payment';
   return (
     <View style={[styles.card, props.wide && styles.aside]}>
       <View style={[styles.cardPad, { gap: 14 }]}>

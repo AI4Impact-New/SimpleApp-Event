@@ -71,18 +71,16 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
           if (!price || price.marked_price_paise <= 0) return null;
           return (
             <View style={styles.priceRow}>
-              <Text style={styles.priceTotal}>{formatPaise(price.total_paise)}</Text>
+              <Text style={styles.priceTotal}>{formatPaise(price.subtotal_paise ?? price.total_paise)}</Text>
               {price.discount_paise > 0 ? (
                 <>
                   <Text style={styles.priceMarked}>{formatPaise(price.marked_price_paise)}</Text>
                   <Text style={styles.priceDiscount}>{Number(price.discount_percentage)}% off</Text>
                 </>
               ) : null}
-              {(price.tax_paise ?? 0) > 0 ? (
-                <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                  incl. {Number(price.tax_percentage ?? (price.tax_bps ?? 1800) / 100)}% GST
-                </Text>
-              ) : null}
+              <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                excl. 18% GST
+              </Text>
             </View>
           );
         })()}
@@ -123,15 +121,13 @@ function NativeCourses({ onCoursePress }: CoursesScreenProps) {
         <View style={styles.gridFooter}>
           {price && price.marked_price_paise > 0 ? (
             <View style={[styles.priceRow, { marginTop: 0, flex: 1 }]}>
-              <Text style={styles.priceTotal}>{formatPaise(price.total_paise)}</Text>
+              <Text style={styles.priceTotal}>{formatPaise(price.subtotal_paise ?? price.total_paise)}</Text>
               {price.discount_paise > 0 ? (
                 <Text style={styles.priceMarked}>{formatPaise(price.marked_price_paise)}</Text>
               ) : null}
-              {(price.tax_paise ?? 0) > 0 ? (
-                <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                  incl. {Number(price.tax_percentage ?? (price.tax_bps ?? 1800) / 100)}% GST
-                </Text>
-              ) : null}
+              <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                excl. 18% GST
+              </Text>
             </View>
           ) : (
             <View style={{ flex: 1 }} />

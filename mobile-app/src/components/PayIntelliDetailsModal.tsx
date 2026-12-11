@@ -160,7 +160,7 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>Billing details</Text>
-              <Text style={styles.subtitle}>Required by PayIntelli to open secure checkout.</Text>
+              <Text style={styles.subtitle}>Required to open secure checkout.</Text>
             </View>
             <TouchableOpacity
               onPress={onClose}
@@ -295,7 +295,7 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
               {saving ? (
                 <ActivityIndicator size="small" color={colors.white} />
               ) : (
-                <Text style={styles.submitText}>Continue to PayIntelli</Text>
+                <Text style={styles.submitText}>Complete your payment</Text>
               )}
             </TouchableOpacity>
           </View>

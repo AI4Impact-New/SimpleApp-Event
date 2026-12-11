@@ -157,7 +157,7 @@ def test_student_cannot_list_admin_pricing():
     assert e.value.status==403
 
 
-def test_gst_amounts_and_student_catalog_include_18_percent_tax(monkeypatch):
+def test_gst_amounts_and_student_catalog_exclude_tax_until_checkout(monkeypatch):
     priced=billing.amounts(5000000,1000,billing.GST_TAX_BPS)
     assert priced['marked_price_paise']==5000000
     assert priced['discount_paise']==500000
@@ -172,7 +172,7 @@ def test_gst_amounts_and_student_catalog_include_18_percent_tax(monkeypatch):
 
     monkeypatch.setattr(billing,'execute_query',lambda *a,**k:[{'id':CID,'title':'Published','slug':'pub','marked_price_paise':10000,'discount_bps':1000}])
     rows=billing.catalog(None)
-    assert rows[0]['subtotal_paise']==9000 and rows[0]['tax_paise']==1620 and rows[0]['total_paise']==10620
+    assert rows[0]['subtotal_paise']==9000 and rows[0]['tax_paise']==0 and rows[0]['total_paise']==9000
 
 
 def _pdf_text(pdf_bytes):

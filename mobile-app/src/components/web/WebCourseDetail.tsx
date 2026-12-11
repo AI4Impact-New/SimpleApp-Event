@@ -327,7 +327,7 @@ function EnrolCard(props: WebCourseDetailProps & { course: Course; recorded: num
         ) : hasPrice ? (
           <View>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-              <Text style={styles.price}>{formatPaise(price!.total_paise)}</Text>
+              <Text style={styles.price}>{formatPaise(price!.subtotal_paise ?? price!.total_paise)}</Text>
               {price!.discount_paise > 0 ? (
                 <>
                   <Text style={styles.priceMarked}>{formatPaise(price!.marked_price_paise)}</Text>
@@ -335,11 +335,9 @@ function EnrolCard(props: WebCourseDetailProps & { course: Course; recorded: num
                 </>
               ) : null}
             </View>
-            {(price!.tax_paise ?? 0) > 0 ? (
-              <Text style={styles.priceNote}>
-                Includes {Number(price!.tax_percentage ?? (price!.tax_bps ?? 1800) / 100)}% GST ({formatPaise(price!.tax_paise!)})
-              </Text>
-            ) : null}
+            <Text style={styles.priceNote}>
+              Fee excludes 18% GST, which will be added once you proceed to checkout.
+            </Text>
             <Text style={styles.priceNote}>Pay securely with Razorpay. Test checkout is currently restricted to authorized QA accounts.</Text>
           </View>
         ) : props.priceError ? (

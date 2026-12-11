@@ -168,18 +168,16 @@ function CourseCard({ course, index, price, wide, onPress }: { course: Course; i
             <View style={{ flex: 1, minWidth: 0 }}>
               {hasPrice ? (
                 <>
-                  <Text style={styles.price}>{formatPaise(price!.total_paise)}</Text>
-                  {(price!.tax_paise ?? 0) > 0 || price!.discount_paise > 0 ? (
-                    <Text style={styles.priceSub}>
-                      {(price!.tax_paise ?? 0) > 0 ? `incl. ${Number(price!.tax_percentage ?? (price!.tax_bps ?? 1800) / 100)}% GST` : ''}
-                      {(price!.tax_paise ?? 0) > 0 && price!.discount_paise > 0 ? ' · ' : ''}
-                      {price!.discount_paise > 0 ? (
-                        <Text>
-                          <Text style={{ textDecorationLine: 'line-through' }}>{formatPaise(price!.marked_price_paise)}</Text> · {Number(price!.discount_percentage)}% off
-                        </Text>
-                      ) : null}
-                    </Text>
-                  ) : null}
+                  <Text style={styles.price}>{formatPaise(price!.subtotal_paise ?? price!.total_paise)}</Text>
+                  <Text style={styles.priceSub}>
+                    Excl. 18% GST (added at checkout)
+                    {price!.discount_paise > 0 ? (
+                      <Text>
+                        {' · '}
+                        <Text style={{ textDecorationLine: 'line-through' }}>{formatPaise(price!.marked_price_paise)}</Text> · {Number(price!.discount_percentage)}% off
+                      </Text>
+                    ) : null}
+                  </Text>
                 </>
               ) : (
                 <Text style={styles.priceSub}>{course.learning_access ? 'Open your course' : 'View course details'}</Text>

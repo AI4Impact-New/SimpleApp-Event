@@ -408,7 +408,7 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
         {!order.demo && pending && canPayWithProvider(order, 'payintelli') ? (
           <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} disabled={paying} onPress={() => void pay('payintelli')}>
             <Text style={styles.primaryText}>
-              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via PayIntelli · TEST' : 'Pay securely via PayIntelli'}
+              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Complete your payment · TEST' : 'Complete your payment'}
             </Text>
           </TouchableOpacity>
         ) : null}

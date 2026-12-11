@@ -110,7 +110,7 @@ def amounts(marked, bps, tax_bps=0):
 
 def catalog(actor):
     rows=execute_query('SELECT id,title,slug,marked_price_paise,discount_bps FROM courses WHERE archived=false AND status=\'published\' ORDER BY display_order,id',fetch='all') or []
-    return [{**r,**amounts(int(r['marked_price_paise']),r['discount_bps'],GST_TAX_BPS)} for r in rows]
+    return [{**r,**amounts(int(r['marked_price_paise']),r['discount_bps'])} for r in rows]
 
 
 def admin_catalog(actor):

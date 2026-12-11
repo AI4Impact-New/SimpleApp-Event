@@ -206,7 +206,7 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                         setError("");
                       }
                       setOrder(updated);
-                    })} className="border border-primary-600 text-primary-700 bg-white px-4 py-3 rounded-lg disabled:opacity-50">Pay with PayIntelli {order.mode === 'test' ? '· TEST' : ''}</button>
+                    })} className="border border-primary-600 text-primary-700 bg-white px-4 py-3 rounded-lg disabled:opacity-50">Complete your payment {order.mode === 'test' ? '· TEST' : ''}</button>
                   )}
                   <button disabled={busy} onClick={() => void act(async () => {
                     const updated = await billing.reconcile(order.id);

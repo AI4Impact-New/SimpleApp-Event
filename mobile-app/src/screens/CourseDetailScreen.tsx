@@ -389,7 +389,7 @@ export function CourseDetailScreen({ courseId, onBack, onOpenLearning, onOpenChe
             <Text style={styles.sectionTitle}>Course fee</Text>
             <View style={styles.benefitsCard}>
               <View style={styles.priceRow}>
-                <Text style={styles.priceTotal}>{formatPaise(price.total_paise)}</Text>
+                <Text style={styles.priceTotal}>{formatPaise(price.subtotal_paise ?? price.total_paise)}</Text>
                 {price.discount_paise > 0 ? (
                   <>
                     <Text style={styles.priceMarked}>{formatPaise(price.marked_price_paise)}</Text>
@@ -397,11 +397,9 @@ export function CourseDetailScreen({ courseId, onBack, onOpenLearning, onOpenChe
                   </>
                 ) : null}
               </View>
-              {(price.tax_paise ?? 0) > 0 ? (
-                <Text style={[styles.bulletDesc, { marginTop: 4 }]}>
-                  Includes {Number(price.tax_percentage ?? (price.tax_bps ?? 1800) / 100)}% GST ({formatPaise(price.tax_paise!)})
-                </Text>
-              ) : null}
+              <Text style={[styles.bulletDesc, { marginTop: 4 }]}>
+                Fee excludes 18% GST, which will be added once you proceed to checkout.
+              </Text>
               <Text style={[styles.bulletDesc, { marginTop: 6 }]}>
                 Pay securely with Razorpay. Test checkout is currently restricted to authorized QA accounts.
               </Text>

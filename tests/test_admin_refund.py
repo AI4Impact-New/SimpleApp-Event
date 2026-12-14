@@ -1,0 +1,211 @@
+"""Unit tests for Admin Portal full and partial Razorpay refunds."""
+
+from contextlib import contextmanager
+import datetime
+import io
+import json
+from urllib.error import HTTPError
+import uuid
+
+import pytest
+
+from learning import handler, payments
+from learning.validation import ApiError
+
+
+ADMIN = {'id': str(uuid.uuid4()), 'sub': 'admin-sub', 'email': 'admin@example.invalid', 'name': 'Admin', 'admin': True}
+STUDENT = {'id': str(uuid.uuid4()), 'sub': 'stu-sub', 'email': 'student@example.invalid', 'name': 'Student', 'admin': False}
+NOW = datetime.datetime(2026, 12, 14, 12, 0, tzinfo=datetime.timezone.utc)
+OID = str(uuid.uuid4())
+CID = str(uuid.uuid4())
+UID = STUDENT['id']
+
+
+class _FakeCursor:
+    def __init__(self, row, registrations=None):
+        self.row = dict(row) if row is not None else None
+        self.registrations = dict(registrations or {})
+        self.notifications = []
+        self._one = None
+
+    def execute(self, sql, params=()):
+        q = ' '.join(sql.split())
+        if q.startswith('SELECT * FROM payment_orders WHERE id=%s FOR UPDATE'):
+            self._one = dict(self.row) if self.row and params[0] == self.row['id'] else None
+        elif q.startswith('UPDATE payment_orders SET status=%s,provider_payment_id=%s,refunded_paise=%s'):
+            status, pid, refunded, oid = params
+            self.row['status'] = status
+            self.row['provider_payment_id'] = pid
+            self.row['refunded_paise'] = refunded
+            self._one = dict(self.row)
+        elif q.startswith("UPDATE course_registrations SET status='dropped'"):
+            uid, cid, _source = params
+            if (uid, cid) in self.registrations:
+                self.registrations[(uid, cid)] = 'dropped'
+            self._one = None
+        elif q.startswith('INSERT INTO course_registrations'):
+            self.registrations[(params[1], params[2])] = 'registered'
+            self._one = None
+        elif q.startswith('INSERT INTO learner_notifications'):
+            self.notifications.append(params)
+            self._one = None
+        else:
+            self._one = None
+
+    def fetchone(self):
+        return self._one
+
+
+def _patch_db(monkeypatch, cur):
+    @contextmanager
+    def _ctx():
+        yield cur
+
+    monkeypatch.setattr(payments, 'get_db_cursor', _ctx)
+    from learning import fee_ledger
+    monkeypatch.setattr(fee_ledger, 'linked_plan', lambda _cur, _row: None)
+
+
+def _sample_order(**overrides):
+    row = {
+        'id': OID,
+        'user_id': UID,
+        'course_id': CID,
+        'course_title': 'Applied AI',
+        'buyer_name': 'QA Learner',
+        'buyer_email': 'student@example.invalid',
+        'marked_price_paise': 10000,
+        'discount_bps': 0,
+        'discount_paise': 0,
+        'total_paise': 11800,
+        'refunded_paise': 0,
+        'mode': 'live',
+        'status': 'paid',
+        'demo': False,
+        'provider_order_id': 'order_Rzp123',
+        'provider_payment_id': 'pay_Rzp456',
+        'fee_account_id': None,
+        'fee_installment_id': None,
+        'created_by': ADMIN['id'],
+        'created_at': NOW,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_student_cannot_refund_order():
+    with pytest.raises(ApiError) as exc:
+        payments.refund(STUDENT, OID, {'request_id': str(uuid.uuid4())})
+    assert exc.value.status == 403
+
+
+def test_refund_validation_and_state_guards(monkeypatch):
+    monkeypatch.setattr(payments, 'credentials', lambda: {'mode': 'live', 'key_id': 'rzp_live_1', 'key_secret': 'sec'})
+    rid = str(uuid.uuid4())
+
+    with pytest.raises(ApiError) as e_bad:
+        payments.refund(ADMIN, OID, {'request_id': rid, 'amount_paise': 0})
+    assert e_bad.value.status == 400
+
+    with pytest.raises(ApiError) as e_unk:
+        payments.refund(ADMIN, OID, {'request_id': rid, 'extra': 1})
+    assert e_unk.value.status == 400
+
+    cur_demo = _FakeCursor(_sample_order(demo=True))
+    _patch_db(monkeypatch, cur_demo)
+    with pytest.raises(ApiError) as e_demo:
+        payments.refund(ADMIN, OID, {'request_id': rid})
+    assert e_demo.value.status == 409
+
+    cur_pi = _FakeCursor(_sample_order(provider_order_id='chk_1', provider_payment_id='pi_tx1'))
+    _patch_db(monkeypatch, cur_pi)
+    with pytest.raises(ApiError) as e_pi:
+        payments.refund(ADMIN, OID, {'request_id': rid})
+    assert e_pi.value.status == 409 and 'PayIntelli' in str(e_pi.value)
+
+    cur_over = _FakeCursor(_sample_order(refunded_paise=10000))
+    _patch_db(monkeypatch, cur_over)
+    with pytest.raises(ApiError) as e_over:
+        payments.refund(ADMIN, OID, {'request_id': rid, 'amount_paise': 2000})
+    assert e_over.value.status == 409
+
+
+def test_partial_then_full_refund_and_idempotent_retry(monkeypatch):
+    cur = _FakeCursor(_sample_order(), registrations={(UID, CID): 'registered'})
+    _patch_db(monkeypatch, cur)
+    monkeypatch.setattr(payments, 'credentials', lambda: {'mode': 'live', 'key_id': 'rzp_live_1', 'key_secret': 'sec'})
+
+    razorpay_refunds = []
+    post_calls = []
+
+    def fake_provider(method, path, data=None):
+        if method == 'GET' and path.startswith('payments/pay_Rzp456/refunds'):
+            return {'items': list(razorpay_refunds)}
+        if method == 'POST' and path == 'payments/pay_Rzp456/refund':
+            post_calls.append(data)
+            ref = {
+                'id': f'rfnd_{len(razorpay_refunds) + 1}',
+                'amount': data['amount'],
+                'notes': data['notes'],
+                'status': 'processed',
+            }
+            razorpay_refunds.append(ref)
+            return ref
+        raise AssertionError(f'Unexpected provider call: {method} {path}')
+
+    monkeypatch.setattr(payments, 'provider', fake_provider)
+
+    # 1. Partial refund of ₹50.00 (5000 paise)
+    r1_id = str(uuid.uuid4())
+    part = payments.refund(ADMIN, OID, {'request_id': r1_id, 'amount_paise': 5000, 'reason': 'Batch shift credit'})
+    assert part['status'] == 'partially_refunded'
+    assert part['refunded_paise'] == 5000
+    assert cur.registrations[(UID, CID)] == 'registered'
+    assert post_calls[0]['amount'] == 5000
+    assert post_calls[0]['notes']['reason'] == 'Batch shift credit'
+    assert post_calls[0]['notes']['request_id'] == r1_id
+
+    # 2. Retry with the SAME request_id -> must NOT issue a second Razorpay refund
+    retry = payments.refund(ADMIN, OID, {'request_id': r1_id, 'amount_paise': 5000, 'reason': 'Batch shift credit'})
+    assert retry['status'] == 'partially_refunded'
+    assert retry['refunded_paise'] == 5000
+    assert len(post_calls) == 1
+
+    # 3. Full refund of remaining ₹68.00 (omitting amount_paise defaults to remaining) -> revokes course access
+    r2_id = str(uuid.uuid4())
+    full = payments.refund(ADMIN, OID, {'request_id': r2_id})
+    assert full['status'] == 'refunded'
+    assert full['refunded_paise'] == 11800
+    assert cur.registrations[(UID, CID)] == 'dropped'
+    assert post_calls[1]['amount'] == 6800
+
+
+def test_razorpay_error_description_is_surfaced(monkeypatch):
+    monkeypatch.setattr(payments, '_razorpay_credentials', lambda: {'mode': 'live', 'key_id': 'rzp_live_1', 'key_secret': 'topsecret'})
+    monkeypatch.setattr(payments, 'credentials', payments._razorpay_credentials)
+
+    def fake_urlopen(req, timeout=8):
+        body = json.dumps({'error': {'code': 'BAD_REQUEST_ERROR', 'description': 'Your account does not have sufficient balance to process this refund'}}).encode()
+        raise HTTPError(req.full_url, 400, 'Bad Request', hdrs={}, fp=io.BytesIO(body))
+
+    monkeypatch.setattr(payments, 'urlopen', fake_urlopen)
+    with pytest.raises(ApiError) as exc:
+        payments.provider('POST', 'payments/pay_123/refund', {'amount': 500})
+    assert exc.value.status == 409
+    assert 'sufficient balance' in str(exc.value)
+    assert 'topsecret' not in str(exc.value)
+
+
+def test_handler_dispatches_admin_refund_route(monkeypatch):
+    called = {}
+    monkeypatch.setattr(handler, '_actor', lambda _e: ADMIN)
+    monkeypatch.setattr(payments, 'refund', lambda actor, oid, body: called.update(actor=actor, oid=oid, body=body) or {'id': oid, 'status': 'refunded'})
+
+    resp = handler.handler({
+        'rawPath': f'/admin/billing/orders/{OID}/refund',
+        'httpMethod': 'POST',
+        'body': json.dumps({'request_id': str(uuid.uuid4()), 'amount_paise': 1000}),
+    }, None)
+    assert resp['statusCode'] == 200
+    assert called['oid'] == OID
+    assert called['body']['amount_paise'] == 1000

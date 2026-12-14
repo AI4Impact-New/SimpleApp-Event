@@ -22,7 +22,7 @@ export function orderStatusDisplay(order: DemoOrder): { label: string; color: st
 
 /** Provider locked onto an initiated order, inferred from refs if `order.provider` is absent on older backends. */
 export function lockedOrderProvider(
-  order?: Pick<DemoOrder, 'provider' | 'provider_order_id' | 'provider_payment_id'> | null
+  order?: Partial<Pick<DemoOrder, 'provider' | 'provider_order_id' | 'provider_payment_id'>> | null
 ): 'razorpay' | 'payintelli' | undefined {
   if (!order?.provider_order_id && !order?.provider_payment_id) return undefined;
   if (order.provider === 'razorpay' || order.provider === 'payintelli') return order.provider;
@@ -34,12 +34,12 @@ export function lockedOrderProvider(
 }
 
 export function canPayWithProvider(
-  order: Pick<DemoOrder, 'provider' | 'provider_order_id' | 'provider_payment_id' | 'available_providers'> | null | undefined,
+  order: Partial<Pick<DemoOrder, 'provider' | 'provider_order_id' | 'provider_payment_id' | 'available_providers'>> | null | undefined,
   provider: 'razorpay' | 'payintelli'
 ): boolean {
   const locked = lockedOrderProvider(order);
   if (locked && locked !== provider) return false;
-  if (provider === 'payintelli' && process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') return true;
   if (order?.available_providers) return order.available_providers.includes(provider);
+  if (provider === 'payintelli' && process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') return true;
   return provider === 'razorpay';
 }

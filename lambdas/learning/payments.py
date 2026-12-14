@@ -4,6 +4,7 @@ Amounts come from persisted quotes, never the browser. Test mode is restricted t
 explicit QA recipients. Historical demo orders remain in the demo ledger.
 """
 import base64
+import datetime
 import hashlib
 import hmac
 import json
@@ -18,13 +19,18 @@ from urllib.request import Request, urlopen
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 from shared.db import execute_query, get_db_cursor
-from learning.validation import ApiError, identifier
+from learning.validation import ApiError, identifier, integer
 from learning.service import admin
 
 _cache = None
 _pi_cache = None
 _client = None
+_s3_client = None
+_gateway_cache = None
+_GATEWAY_CACHE_TTL_SECONDS = 3.0
+_GATEWAY_CONFIG_KEY = '_config/payment-gateway.json'
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +42,7 @@ def payintelli_enabled():
     return os.environ.get('PAYINTELLI_ENABLED', 'false').lower() == 'true'
 
 
-def available_providers():
+def configured_providers():
     providers = []
     if razorpay_enabled():
         providers.append('razorpay')
@@ -45,25 +51,85 @@ def available_providers():
     return providers
 
 
+def _gateway_s3():
+    global _s3_client
+    if _s3_client is None:
+        _s3_client = boto3.client(
+            's3',
+            config=Config(connect_timeout=3, read_timeout=5, retries={'mode': 'standard', 'total_max_attempts': 2}),
+        )
+    return _s3_client
+
+
+def _gateway_bucket():
+    return (os.environ.get('PAYMENT_GATEWAY_BUCKET') or os.environ.get('CERTIFICATE_BUCKET') or '').strip()
+
+
+def _read_gateway_record():
+    global _gateway_cache
+    now_mono = time.monotonic()
+    if _gateway_cache and now_mono < _gateway_cache[1]:
+        return _gateway_cache[0]
+    bucket = _gateway_bucket()
+    if not bucket:
+        return None
+    record = None
+    try:
+        obj = _gateway_s3().get_object(Bucket=bucket, Key=_GATEWAY_CONFIG_KEY)
+        parsed = json.loads(obj['Body'].read().decode('utf-8'))
+        if isinstance(parsed, dict) and parsed.get('active_provider') in ('razorpay', 'payintelli'):
+            record = parsed
+    except ClientError as exc:
+        code = str((exc.response or {}).get('Error', {}).get('Code', ''))
+        if code not in ('NoSuchKey', '404', 'NotFound'):
+            logger.warning('Could not read payment gateway config from S3: %s', code)
+    except Exception as exc:
+        logger.warning('Could not read payment gateway config: %s', type(exc).__name__)
+    _gateway_cache = (record, now_mono + _GATEWAY_CACHE_TTL_SECONDS)
+    return record
+
+
+def saved_active_provider():
+    record = _read_gateway_record()
+    return record.get('active_provider') if isinstance(record, dict) else None
+
+
+def active_provider():
+    configured = configured_providers()
+    if not configured:
+        return None
+    saved = saved_active_provider()
+    if saved in configured:
+        return saved
+    if 'payintelli' in configured:
+        return 'payintelli'
+    return configured[0]
+
+
+def available_providers():
+    current = active_provider()
+    return [current] if current else []
+
+
 def enabled():
     return bool(available_providers())
 
 
 def resolve_provider(requested=None):
+    configured = configured_providers()
+    avail = available_providers()
+    if not avail and enabled():
+        avail = ['razorpay']
     if requested is not None:
         if not isinstance(requested, str) or requested not in ('razorpay', 'payintelli'):
             raise ApiError(400, 'Invalid payment provider')
-        if requested == 'razorpay' and not (razorpay_enabled() or enabled()):
+        if requested == 'razorpay' and not (razorpay_enabled() or configured or avail):
             raise ApiError(503, 'Razorpay checkout is not available')
-        if requested == 'payintelli' and not payintelli_enabled():
+        if requested == 'payintelli' and not (payintelli_enabled() or 'payintelli' in avail):
             raise ApiError(503, 'PayIntelli checkout is not available')
         return requested
-    if razorpay_enabled():
-        return 'razorpay'
-    if payintelli_enabled():
-        return 'payintelli'
-    if enabled():
-        return 'razorpay'
+    if avail:
+        return avail[0]
     raise ApiError(503, 'Online checkout is not available yet')
 
 
@@ -142,6 +208,83 @@ def credentials():
     raise ApiError(503, 'Online checkout is not available yet')
 
 
+def active_credentials():
+    if active_provider() == 'payintelli':
+        return payintelli_credentials()
+    return credentials()
+
+
+def _provider_status(provider_id):
+    is_enabled = payintelli_enabled() if provider_id == 'payintelli' else razorpay_enabled()
+    label = 'NTT (PayIntelli)' if provider_id == 'payintelli' else 'Razorpay'
+    mode = None
+    configured = False
+    error = None
+    if is_enabled:
+        try:
+            cfg = payintelli_credentials() if provider_id == 'payintelli' else _razorpay_credentials()
+            mode = cfg.get('mode')
+            configured = mode in ('test', 'live')
+        except ApiError as exc:
+            error = str(exc)
+    return {
+        'id': provider_id,
+        'label': label,
+        'enabled': is_enabled,
+        'configured': configured,
+        'mode': mode,
+        **({'error': error} if error else {}),
+    }
+
+
+def public_gateway():
+    return {
+        'active_provider': active_provider(),
+        'available_providers': available_providers(),
+    }
+
+
+def admin_gateway(actor):
+    admin(actor)
+    record = _read_gateway_record()
+    return {
+        'active_provider': active_provider(),
+        'configured_providers': configured_providers(),
+        'providers': [_provider_status('payintelli'), _provider_status('razorpay')],
+        'updated_at': record.get('updated_at') if isinstance(record, dict) else None,
+    }
+
+
+def set_active_provider(actor, body):
+    global _gateway_cache
+    admin(actor)
+    if not isinstance(body, dict) or set(body) != {'provider'}:
+        raise ApiError(400, 'Provide provider ("payintelli" or "razorpay")')
+    choice = body.get('provider')
+    if choice not in ('razorpay', 'payintelli'):
+        raise ApiError(400, 'Provider must be "payintelli" or "razorpay"')
+    status = _provider_status(choice)
+    if not status['enabled'] or not status['configured']:
+        raise ApiError(409, f"{status['label']} is not configured on the server")
+    bucket = _gateway_bucket()
+    if not bucket:
+        raise ApiError(503, 'Gateway configuration storage is unavailable')
+    record = {
+        'active_provider': choice,
+        'updated_by': actor['id'],
+        'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    _gateway_s3().put_object(
+        Bucket=bucket,
+        Key=_GATEWAY_CONFIG_KEY,
+        Body=json.dumps(record).encode('utf-8'),
+        ContentType='application/json',
+        ServerSideEncryption='AES256',
+    )
+    _gateway_cache = (record, time.monotonic() + _GATEWAY_CACHE_TTL_SECONDS)
+    return admin_gateway(actor)
+
+
 def provider(method, path, data=None):
     config = credentials()
     auth = base64.b64encode((config['key_id']+':'+config['key_secret']).encode()).decode()
@@ -151,7 +294,18 @@ def provider(method, path, data=None):
     try:
         with urlopen(req, timeout=8) as response:
             return json.load(response)
-    except (HTTPError, URLError, TimeoutError, ValueError):
+    except HTTPError as exc:
+        if method == 'POST' and path.endswith('/refund') and exc.code in (400, 404, 409, 422):
+            try:
+                err_body = json.loads(exc.read().decode('utf-8'))
+                desc = str(((err_body or {}).get('error') or {}).get('description') or '').strip()
+                if desc:
+                    raise ApiError(409, desc[:240]) from None
+            except (ValueError, UnicodeDecodeError, AttributeError):
+                pass
+        # Never log provider bodies, credentials or buyer details.
+        raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
+    except (URLError, TimeoutError, ValueError):
         # Never log provider bodies, credentials or buyer details.
         raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
 
@@ -215,14 +369,14 @@ def response(row, provider_name=None):
     existing = _order_provider(row)
     if provider_name in ('razorpay', 'payintelli'):
         resolved = provider_name
+        providers_for_order = [provider_name]
     elif existing:
         resolved = existing
-    elif razorpay_enabled():
-        resolved = 'razorpay'
-    elif payintelli_enabled():
-        resolved = 'payintelli'
+        providers_for_order = [existing]
     else:
-        resolved = 'razorpay'
+        avail = available_providers() or (['razorpay'] if enabled() else [])
+        resolved = avail[0] if avail else 'razorpay'
+        providers_for_order = avail
     return {
         **row,
         'demo': False,
@@ -234,7 +388,7 @@ def response(row, provider_name=None):
         'tax_paise': gst['tax_paise'],
         'provider': resolved,
         'payment_provider': 'PayIntelli' if resolved == 'payintelli' else 'Razorpay',
-        'available_providers': available_providers(),
+        'available_providers': providers_for_order,
         'checkout_url': _student_checkout_base() + '/' + str(row['id']),
         'invoice_url': '/billing/orders/' + str(row['id']) + '/invoice',
         'notice': 'Test payment. No real money is collected.' if row['mode'] == 'test' else (
@@ -321,10 +475,12 @@ def create(actor, body, as_admin=False):
                 (str(uuid.uuid4()), rid, buyer['id'], cid, order_title, buyer['name'] or 'Learner', buyer['email'],
                  stored_marked, price['discount_bps'], price['discount_paise'], price['total_paise'], config['mode'], actor['id']))
             row = cur.fetchone()
-    # Persist receipt before the external call. If multiple providers are enabled without an explicit
-    # selection, wait until checkout() chooses one rather than locking the pending order prematurely.
+    # Persist receipt before the external call. Defer PayIntelli session creation until checkout()
+    # so the student checkout page can validate billing details before calling PayIntelli.
     if body.get('provider') is not None:
         return checkout(actor, str(row['id']), as_admin=as_admin, provider_name=selected_provider)
+    if selected_provider == 'payintelli' and not row.get('provider_order_id'):
+        return response(row, 'payintelli')
     if len(available_providers()) > 1 and not row.get('provider_order_id'):
         return response(row)
     return checkout(actor, str(row['id']), as_admin=as_admin)
@@ -730,6 +886,89 @@ def reconcile(actor, oid):
     elif prov_order and not prov_order.startswith('order_') and row['status'] == 'pending' and payintelli_enabled():
         _reconcile_payintelli_order(row, prov_order, payintelli_credentials())
     return get(actor, oid)
+
+
+def refund(actor, oid, body=None):
+    """Issues a full or partial Razorpay refund for a captured order from the Admin Portal."""
+    admin(actor)
+    if body is not None and not isinstance(body, dict):
+        raise ApiError(400, 'Invalid refund payload')
+    payload = body or {}
+    if set(payload) - {'request_id', 'amount_paise', 'reason'}:
+        raise ApiError(400, 'Unknown refund field')
+    oid = identifier(oid)
+    rid = identifier(payload.get('request_id'))
+    raw_reason = payload.get('reason')
+    reason = ''
+    if raw_reason is not None:
+        if not isinstance(raw_reason, str):
+            raise ApiError(400, 'Refund reason must be text')
+        reason = raw_reason.strip()
+        if len(reason) > 200:
+            raise ApiError(400, 'Refund reason must be at most 200 characters')
+    raw_amount = payload.get('amount_paise')
+    requested_amount = None if raw_amount is None else integer(raw_amount, 1, 100_000_000, 'amount_paise')
+    config = credentials()
+    if 'key_id' not in config or 'key_secret' not in config:
+        config = _razorpay_credentials()
+    with get_db_cursor() as cur:
+        cur.execute('SELECT * FROM payment_orders WHERE id=%s FOR UPDATE', (oid,))
+        row = cur.fetchone()
+        if not row:
+            raise ApiError(404, 'Order not found')
+        if row.get('demo'):
+            raise ApiError(409, 'Legacy demo orders cannot be refunded')
+        if row['status'] == 'refunded':
+            raise ApiError(409, 'Order is already fully refunded')
+        if row['status'] not in ('paid', 'partially_refunded'):
+            raise ApiError(409, 'Only paid or partially refunded orders can be refunded')
+        prov_pay = str(row.get('provider_payment_id') or '').strip()
+        if not prov_pay:
+            raise ApiError(409, 'Order does not have a captured payment reference')
+        if not re.fullmatch(r'pay_[A-Za-z0-9]+', prov_pay):
+            raise ApiError(409, 'Direct refunds from Admin Portal are currently supported for Razorpay payments. Process PayIntelli refunds in the NTT portal.')
+        if row['mode'] != config['mode']:
+            raise ApiError(409, 'Payment mode mismatch')
+        total_paise = int(row['total_paise'])
+        current_refunded = int(row.get('refunded_paise') or 0)
+        remaining_paise = total_paise - current_refunded
+        if remaining_paise <= 0:
+            raise ApiError(409, 'Order is already fully refunded')
+        amount_paise = remaining_paise if requested_amount is None else requested_amount
+        if amount_paise > remaining_paise:
+            raise ApiError(409, f'Refund amount exceeds remaining refundable balance (₹{remaining_paise / 100:.2f})')
+
+        existing_items = (provider('GET', f'payments/{prov_pay}/refunds?count=100') or {}).get('items') or []
+        active_items = [item for item in existing_items if isinstance(item, dict) and item.get('status') != 'failed']
+        provider_refunded_sum = sum(int(item.get('amount') or 0) for item in active_items)
+        matching = next((item for item in active_items if (item.get('notes') or {}).get('request_id') == rid), None)
+        if matching:
+            new_refunded = min(total_paise, max(current_refunded, provider_refunded_sum))
+            return _finalize_order_settlement(cur, row, prov_pay, new_refunded, 'razorpay', 'razorpay')
+
+        synced_refunded = max(current_refunded, provider_refunded_sum)
+        actual_remaining = total_paise - synced_refunded
+        if actual_remaining <= 0:
+            raise ApiError(409, 'Order has already been fully refunded on Razorpay; refresh to sync')
+        if amount_paise > actual_remaining:
+            raise ApiError(409, f'Refund amount exceeds remaining Razorpay refundable balance (₹{actual_remaining / 100:.2f})')
+
+        notes = {
+            'payment_order_id': oid,
+            'request_id': rid,
+            'refunded_by': str(actor.get('id') or ''),
+        }
+        if reason:
+            notes['reason'] = reason
+        created_refund = provider('POST', f'payments/{prov_pay}/refund', {
+            'amount': amount_paise,
+            'notes': notes,
+        }) or {}
+        if created_refund.get('status') == 'failed':
+            raise ApiError(409, 'Refund was rejected by Razorpay')
+        created_amount = int(created_refund.get('amount') or amount_paise)
+        new_refunded = min(total_paise, synced_refunded + created_amount)
+        return _finalize_order_settlement(cur, row, prov_pay, new_refunded, 'razorpay', 'razorpay')
 
 
 def webhook(event):

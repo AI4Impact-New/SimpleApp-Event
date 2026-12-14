@@ -46,6 +46,20 @@ export interface Order {
   checkout?: Record<string, unknown>;
   payintelli?: import("@/utils/payintelli").PayIntelliSessionConfig;
 }
+export interface GatewayProviderInfo {
+  id: "payintelli" | "razorpay";
+  label: string;
+  enabled: boolean;
+  configured: boolean;
+  mode?: "test" | "live" | null;
+  error?: string;
+}
+export interface PaymentGatewayConfig {
+  active_provider: "payintelli" | "razorpay" | null;
+  configured_providers: ("payintelli" | "razorpay")[];
+  providers: GatewayProviderInfo[];
+  updated_at?: string | null;
+}
 export const money = (paise: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(
     paise / 100,
@@ -64,6 +78,12 @@ export const billing = {
       "GET",
       admin ? "/admin/billing/orders" : "/me/purchases",
     ),
+  gateway: () =>
+    api.learningRequest<PaymentGatewayConfig>("GET", "/admin/billing/gateway"),
+  setGateway: (provider: "payintelli" | "razorpay") =>
+    api.learningRequest<PaymentGatewayConfig>("PUT", "/admin/billing/gateway", {
+      provider,
+    }),
   create: (course_id: string, request_id: string, buyer_email?: string) =>
     api.learningRequest<Order>(
       "POST",
@@ -75,6 +95,17 @@ export const billing = {
   prepare: (id: string, provider?: "razorpay" | "payintelli") => api.learningRequest<Order>("POST", `/billing/orders/${id}/checkout`, provider ? { provider } : {}),
   verify: (id: string, result: import('@/utils/razorpay').CheckoutResult) => api.learningRequest<Order>("POST", `/billing/orders/${id}/verify`, result),
   reconcile: (id: string) => api.learningRequest<Order>("POST", `/billing/orders/${id}/reconcile`, {}),
+  refund: (
+    id: string,
+    request_id: string,
+    amount_paise?: number,
+    reason?: string,
+  ) =>
+    api.learningRequest<Order>("POST", `/admin/billing/orders/${id}/refund`, {
+      request_id,
+      ...(amount_paise !== undefined ? { amount_paise } : {}),
+      ...(reason ? { reason } : {}),
+    }),
   finish: (id: string, action: "complete_demo" | "cancel") =>
     api.learningRequest<Order>("POST", `/billing/orders/${id}/demo-checkout`, {
       action,

@@ -69,6 +69,7 @@ export type FeeDetail = FeeAccount & {
     id: string;
     status: string;
     total_paise: number;
+    refunded_paise?: number;
     provider_payment_id?: string;
     provider_order_id?: string;
   }[];

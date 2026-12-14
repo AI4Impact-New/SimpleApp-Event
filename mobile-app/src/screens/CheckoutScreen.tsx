@@ -230,7 +230,7 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
           paymentFailure={paymentFailure}
           paymentError={paymentError}
           onPay={() => void pay('razorpay')}
-          onPayPayIntelli={(order?.available_providers?.includes('payintelli') || process.env.EXPO_PUBLIC_PAYINTELLI_ENABLED === 'true') ? () => void pay('payintelli') : undefined}
+          onPayPayIntelli={canPayWithProvider(order, 'payintelli') ? () => void pay('payintelli') : undefined}
           onCheckStatus={() => void refreshPayment().catch(e => notify('Payment status', apiErrorMessage(e, 'Please retry checking payment.')))}
           onDownload={() => void downloadInvoice()}
           onCompleteDemo={() => void runAction('complete_demo')}

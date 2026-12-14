@@ -19,7 +19,7 @@ def readiness(actor):
     payment_status = 'demo_only'
     if providers:
         try:
-            payment_mode = payments.credentials().get('mode')
+            payment_mode = payments.active_credentials().get('mode')
             payment_status = 'configured' if payment_mode in ('test', 'live') else 'configuration_required'
         except ApiError:
             payment_status = 'configuration_required'

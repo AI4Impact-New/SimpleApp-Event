@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, ScrollView, Pressable, StyleSheet, Platform, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SafeAreaView } from '@/components/SafeAreaView';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { LearnerIdCard } from '@/components/LearnerIdCard';
@@ -38,6 +38,12 @@ export function ProgrammePlusCheckoutScreen({
   const profile = useMyProfile();
   const learning = useMyLearning();
   const purchases = useMyPurchases();
+  const gatewayQuery = useQuery({
+    queryKey: ['billing', 'gateway'],
+    queryFn: () => api.getPaymentGateway(),
+    staleTime: 5_000,
+    retry: 1,
+  });
   const createOrder = useCreateProgrammePlusOrder();
   const queryClient = useQueryClient();
 
@@ -68,6 +74,7 @@ export function ProgrammePlusCheckoutScreen({
   }, [course, purchases.data]);
 
   const order = activeOrder ?? existingOrder ?? null;
+  const gatewayOrder = order ?? (gatewayQuery.data?.available_providers ? { available_providers: gatewayQuery.data.available_providers } : null);
   const isPaid = order?.status === 'paid' || order?.status === 'partially_refunded';
   const displayPrice = order ? formatPaise(order.total_paise) : PROGRAMME_PLUS_PRICE;
 
@@ -396,7 +403,7 @@ export function ProgrammePlusCheckoutScreen({
             <Text style={styles.checkText}>I understand Programme+ is an optional add-on and agree to the programme terms.</Text>
           </Pressable>
 
-          {canPayWithProvider(order, 'payintelli') ? (
+          {canPayWithProvider(gatewayOrder, 'payintelli') ? (
             <Pressable
               onPress={() => void handlePay('payintelli')}
               disabled={!canPay}
@@ -424,14 +431,14 @@ export function ProgrammePlusCheckoutScreen({
             </Pressable>
           ) : null}
 
-          {canPayWithProvider(order, 'razorpay') && (
+          {canPayWithProvider(gatewayOrder, 'razorpay') && (
           <Pressable
             onPress={() => void handlePay('razorpay')}
             disabled={!canPay}
             accessibilityRole="button"
             accessibilityState={{ disabled: !canPay, busy: paying }}
             style={(s: PressState) => [
-              canPayWithProvider(order, 'payintelli')
+              canPayWithProvider(gatewayOrder, 'payintelli')
                 ? styles.secondaryBtn
                 : [
                     styles.payBtn,
@@ -442,11 +449,11 @@ export function ProgrammePlusCheckoutScreen({
             ]}
           >
             {paying ? (
-              <ActivityIndicator size="small" color={canPayWithProvider(order, 'payintelli') ? palette.teal700 : colors.white} />
+              <ActivityIndicator size="small" color={canPayWithProvider(gatewayOrder, 'payintelli') ? palette.teal700 : colors.white} />
             ) : (
-              <Ionicons name="lock-closed" size={16} color={canPayWithProvider(order, 'payintelli') ? (canPay ? palette.teal700 : palette.slate400) : (canPay ? colors.white : palette.slate500)} />
+              <Ionicons name="lock-closed" size={16} color={canPayWithProvider(gatewayOrder, 'payintelli') ? (canPay ? palette.teal700 : palette.slate400) : (canPay ? colors.white : palette.slate500)} />
             )}
-            <Text style={canPayWithProvider(order, 'payintelli') ? [styles.secondaryBtnText, !canPay && { color: palette.slate400 }] : [styles.payText, canPay && styles.payTextActive]}>
+            <Text style={canPayWithProvider(gatewayOrder, 'payintelli') ? [styles.secondaryBtnText, !canPay && { color: palette.slate400 }] : [styles.payText, canPay && styles.payTextActive]}>
               {paying
                 ? 'Opening secure checkout…'
                 : order?.mode === 'test'

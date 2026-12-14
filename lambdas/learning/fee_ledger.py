@@ -50,9 +50,9 @@ def bucket(days):
 
 
 def mode(value=None):
-    from learning.payments import credentials
+    from learning.payments import active_credentials
 
-    value = value or os.environ.get("BILLING_MODE") or credentials()["mode"]
+    value = value or os.environ.get("BILLING_MODE") or active_credentials()["mode"]
     if value not in ("test", "live"):
         raise ApiError(400, "Use test or live mode")
     return value

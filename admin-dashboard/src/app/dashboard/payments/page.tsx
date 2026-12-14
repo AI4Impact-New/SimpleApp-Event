@@ -18,6 +18,11 @@ import {
 } from "@/services/feeLedger";
 import { money } from "@/services/billing";
 import { errorMessage } from "@/services/learning";
+import {
+  canRefundOrder,
+  RefundOrderModal,
+  RefundableOrder,
+} from "@/components/RefundOrderModal";
 import { ChevronDown, ChevronRight, Download, X } from "lucide-react";
 const input = "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm";
 const button =
@@ -1111,6 +1116,7 @@ function FeePanel({
     [plan, setPlan] = useState<{ amount: string; date: string }[]>([]),
     [link, setLink] = useState(""),
     [qr, setQr] = useState(""),
+    [refundOrder, setRefundOrder] = useState<RefundableOrder | null>(null),
     [fromDate, setFromDate] = useState(d.billed_on),
     [preview, setPreview] = useState<{
       recipient: string;
@@ -1527,15 +1533,53 @@ function FeePanel({
         </div>
       ))}
       <h3 className="font-semibold">Razorpay transactions (current status)</h3>
-      {d.orders.map((o) => (
-        <div className="rounded border p-3 text-sm" key={o.id}>
-          {o.status} · {money(o.total_paise)}
-          <p className="break-all text-xs text-slate-500">
-            {o.provider_payment_id || "No verified capture"} ·{" "}
-            {o.provider_order_id || "Order not prepared"}
-          </p>
-        </div>
-      ))}
+      {d.orders.map((o) => {
+        const orderWithContext: RefundableOrder = {
+          ...o,
+          buyer_email: d.email,
+          course_title: d.course_title,
+        };
+        return (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm"
+            key={o.id}
+          >
+            <div>
+              {o.status} · {money(o.total_paise)}
+              {Boolean(o.refunded_paise) && (
+                <span className="ml-2 text-xs text-amber-700">
+                  (Refunded {money(o.refunded_paise ?? 0)})
+                </span>
+              )}
+              <p className="break-all text-xs text-slate-500">
+                {o.provider_payment_id || "No verified capture"} ·{" "}
+                {o.provider_order_id || "Order not prepared"}
+              </p>
+            </div>
+            {canRefundOrder(orderWithContext) && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => setRefundOrder(orderWithContext)}
+                className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                Refund
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <RefundOrderModal
+        order={refundOrder}
+        onClose={() => setRefundOrder(null)}
+        onRefunded={async (_updated, amountPaise) => {
+          setRefundOrder(null);
+          await run(
+            () => Promise.resolve(),
+            `Refund of ${money(amountPaise)} issued. Ledger and receipt updated.`,
+          );
+        }}
+      />
       <h3 className="font-semibold">Email delivery (current status)</h3>
       {d.emails?.map((e, i) => (
         <div key={i} className="rounded border p-2 text-sm">

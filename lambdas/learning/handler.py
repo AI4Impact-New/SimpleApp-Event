@@ -125,6 +125,8 @@ def handler(event, context):
         elif path=="/admin/marketing/interests" and method=="GET": result=enquiries.student_interests(actor)
         elif path=="/billing/catalog" and method=="GET": result=billing.catalog(actor)
         elif path=="/admin/billing/courses" and method=="GET": result=billing.admin_catalog(actor)
+        elif path=="/admin/billing/gateway" and method=="GET": result=payments.admin_gateway(actor)
+        elif path=="/admin/billing/gateway" and method=="PUT": result=payments.set_active_provider(actor,body)
         elif len(parts)==4 and parts[:3]==['admin','billing','courses'] and method=='PUT': result=billing.set_price(actor,parts[3],body)
         elif parts[:3]==['admin','billing','ledger']:
             from learning import fee_ledger
@@ -141,6 +143,8 @@ def handler(event, context):
             result=fee_ledger.routes(actor,rest,method,body,query)
         elif path=="/admin/billing/orders" and method=="GET": result=billing.listing(actor,True)
         elif path=="/admin/billing/orders" and method=="POST": result=billing.create_order(actor,body,True); status=201
+        elif len(parts)==5 and parts[:3]==['admin','billing','orders'] and parts[4]=='refund' and method=='POST': result=payments.refund(actor,parts[3],body)
+        elif path=="/billing/gateway" and method=="GET": result=payments.public_gateway()
         elif path=="/me/purchases" and method=="GET": result=billing.listing(actor)
         elif path=="/billing/orders" and method=="POST": result=billing.create_order(actor,body); status=201
         elif len(parts)>=3 and parts[:2]==['billing','orders']:

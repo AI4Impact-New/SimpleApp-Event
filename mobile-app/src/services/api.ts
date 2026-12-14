@@ -375,6 +375,12 @@ class ApiService {
     return Array.isArray(response.data) ? response.data : [];
   }
 
+  /** Active checkout gateway selected in the Admin portal. */
+  async getPaymentGateway(): Promise<{ active_provider: 'razorpay' | 'payintelli' | null; available_providers: ('razorpay' | 'payintelli')[] }> {
+    const response = await this.client.get('/billing/gateway');
+    return response.data;
+  }
+
   /** Reusing the same requestId after a network failure returns the original quote. */
   async createDemoOrder(courseId: string, requestId: string): Promise<DemoOrder> {
     const response = await this.client.post('/billing/orders', { course_id: courseId, request_id: requestId });

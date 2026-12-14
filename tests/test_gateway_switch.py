@@ -121,3 +121,14 @@ def test_handler_routes_gateway_endpoints(monkeypatch):
 
     r_put = handler.handler({'rawPath': '/admin/billing/gateway', 'httpMethod': 'PUT', 'body': '{"provider":"razorpay"}'}, None)
     assert r_put['statusCode'] == 200 and '"razorpay"' in r_put['body']
+
+
+def test_resolve_provider_respects_monkeypatched_enabled(monkeypatch):
+    monkeypatch.delenv('RAZORPAY_ENABLED', raising=False)
+    monkeypatch.delenv('PAYINTELLI_ENABLED', raising=False)
+    monkeypatch.setattr(payments, 'enabled', lambda: True)
+    assert payments.resolve_provider() == 'razorpay'
+    assert payments.resolve_provider('razorpay') == 'razorpay'
+    with pytest.raises(ApiError) as err:
+        payments.resolve_provider('payintelli')
+    assert err.value.status == 503

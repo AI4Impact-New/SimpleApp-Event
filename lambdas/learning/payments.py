@@ -118,6 +118,8 @@ def enabled():
 def resolve_provider(requested=None):
     configured = configured_providers()
     avail = available_providers()
+    if not avail and enabled():
+        avail = ['razorpay']
     if requested is not None:
         if not isinstance(requested, str) or requested not in ('razorpay', 'payintelli'):
             raise ApiError(400, 'Invalid payment provider')
@@ -372,7 +374,7 @@ def response(row, provider_name=None):
         resolved = existing
         providers_for_order = [existing]
     else:
-        avail = available_providers()
+        avail = available_providers() or (['razorpay'] if enabled() else [])
         resolved = avail[0] if avail else 'razorpay'
         providers_for_order = avail
     return {

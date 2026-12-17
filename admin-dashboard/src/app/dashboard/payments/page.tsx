@@ -100,6 +100,7 @@ export default function PaymentsLedger() {
     [busy, setBusy] = useState(false);
   const [asOf, setAsOf] = useState(indiaToday),
     [mode, setMode] = useState(""),
+    [provider, setProvider] = useState(""),
     [search, setSearch] = useState(""),
     [course, setCourse] = useState(""),
     [trainer, setTrainer] = useState(""),
@@ -127,6 +128,7 @@ export default function PaymentsLedger() {
     const q = new URLSearchParams({ as_of: asOf, sort, status });
     for (const [k, v] of Object.entries({
       mode,
+      provider,
       search,
       course_id: course,
       trainer_id: trainer,
@@ -135,7 +137,7 @@ export default function PaymentsLedger() {
     }))
       if (v) q.set(k, v);
     return q;
-  }, [asOf, sort, status, mode, search, course, trainer, month, age]);
+  }, [asOf, sort, status, mode, provider, search, course, trainer, month, age]);
   const seq = useRef(0);
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -250,7 +252,14 @@ export default function PaymentsLedger() {
   const footer = (a: FeeAccount) => (
     <>
       <td className="p-3 text-right">{money(a.billed_paise)}</td>
-      <td className="p-3 text-right text-emerald-700">{money(a.paid_paise)}</td>
+      <td className="p-3 text-right text-emerald-700">
+        {money(a.paid_paise)}
+        {Boolean(a.refunded_paise) && (
+          <div className="text-xs text-amber-700">
+            Refunded: {money(a.refunded_paise ?? 0)}
+          </div>
+        )}
+      </td>
       <td className="p-3 text-right font-semibold">
         {money(a.outstanding_paise)}
       </td>
@@ -325,13 +334,23 @@ export default function PaymentsLedger() {
             />
           </label>
           <Select
+            aria-label="Payment gateway"
+            className={input}
+            value={provider}
+            onChange={(e) => setProvider(e.target.value)}
+          >
+            <option value="">All gateways</option>
+            <option value="payintelli">NTT</option>
+            <option value="razorpay">Razorpay</option>
+          </Select>
+          <Select
             aria-label="Payment mode"
             className={input}
             value={mode}
             onChange={(e) => setMode(e.target.value)}
           >
             <option value="">
-              Current Razorpay mode{report?.mode ? ` (${report.mode})` : ""}
+              Current mode{report?.mode ? ` (${report.mode})` : ""}
             </option>
             <option value="test">Test</option>
             <option value="live">Live</option>
@@ -389,7 +408,7 @@ export default function PaymentsLedger() {
       )}
       {report?.mode === "test" && (
         <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm">
-          TEST MODE — simulated Razorpay payments and test fee plans. These are
+          TEST MODE — simulated payments and test fee plans. These are
           not live revenue.
         </p>
       )}
@@ -680,7 +699,7 @@ export default function PaymentsLedger() {
           {!loading && report && !report.accounts.length && (
             <p className="p-10 text-center text-slate-500">
               No fee accounts match these filters. Create an agreed fee plan or
-              collect a verified Razorpay payment.
+              collect a verified online payment.
             </p>
           )}
           {loading && (
@@ -698,7 +717,7 @@ export default function PaymentsLedger() {
       {(report?.attempts?.length || 0) > 0 && (
         <section className="rounded-lg border bg-white p-4">
           <h2 className="font-semibold">
-            Failed Razorpay attempts (last 30 days)
+            Failed payment attempts (last 30 days)
           </h2>
           <p className="mt-1 text-xs text-slate-500">
             Showing up to 200 of {report?.attempt_count || 0}. An unsuccessful
@@ -1031,6 +1050,11 @@ function Group({
         </td>
         <td className="p-3 text-right text-emerald-700">
           {money(sum("paid_paise"))}
+          {sum("refunded_paise") > 0 && (
+            <div className="text-xs text-amber-700">
+              Refunded: {money(sum("refunded_paise"))}
+            </div>
+          )}
         </td>
         <td className="p-3 text-right font-semibold">
           {money(sum("outstanding_paise"))}
@@ -1158,10 +1182,11 @@ function FeePanel({
           {d.email} · {d.course_title} · {d.mode.toUpperCase()}
         </p>
       </header>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
         {[
           ["Billed", d.billed_paise],
           ["Collected", d.paid_paise],
+          ...(d.refunded_paise ? [["Refunded", d.refunded_paise]] : []),
           ["Outstanding", d.outstanding_paise],
           ["Credit", d.credit_paise],
         ].map(([l, n]) => (
@@ -1363,7 +1388,7 @@ function FeePanel({
             <Select name="method" className={input + " w-full"}>
               <option value="bank">Bank transfer received</option>
               <option value="offline_upi">
-                Offline UPI (outside Razorpay)
+                Offline UPI (outside online gateway)
               </option>
               <option value="cash">Cash received</option>
               <option value="cheque">Cheque - pending clearance</option>
@@ -1409,7 +1434,7 @@ function FeePanel({
             />
           </label>
           <p className="text-xs text-amber-800">
-            Do not enter payments already collected through Razorpay. Cheques
+            Do not enter payments already collected through NTT or Razorpay. Cheques
             count only after clearance.
           </p>
           <button className={primary} disabled={disabled}>
@@ -1473,27 +1498,29 @@ function FeePanel({
         </table>
       </div>
       <h3 className="font-semibold">Cleared payment trail</h3>
-      {d.entries.map((e) => (
-        <div
-          key={e.id}
-          className="flex flex-wrap justify-between gap-2 rounded border p-3 text-sm"
-        >
-          <div>
-            <strong>{label(e.kind)}</strong>
-            <p className="text-xs text-slate-500">
-              Effective {e.effective_at.slice(0, 10)} · recorded{" "}
-              {new Date(e.created_at).toLocaleString("en-IN", {
-                timeZone: "Asia/Kolkata",
-              })}
-            </p>
-            <p className="break-all text-xs">
-              {e.reference || "No external reference"} · {e.note}
-            </p>
+      {d.entries
+        .filter((e) => e.kind !== "fee_adjustment")
+        .map((e) => (
+          <div
+            key={e.id}
+            className="flex flex-wrap justify-between gap-2 rounded border p-3 text-sm"
+          >
+            <div>
+              <strong>{label(e.kind)}</strong>
+              <p className="text-xs text-slate-500">
+                Effective {e.effective_at.slice(0, 10)} · recorded{" "}
+                {new Date(e.created_at).toLocaleString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                })}
+              </p>
+              <p className="break-all text-xs">
+                {e.reference || "No external reference"} · {e.note}
+              </p>
+            </div>
+            <strong>{money(e.amount_paise)}</strong>
           </div>
-          <strong>{money(e.amount_paise)}</strong>
-        </div>
-      ))}
-      {!d.entries.length && (
+        ))}
+      {!d.entries.filter((e) => e.kind !== "fee_adjustment").length && (
         <p className="text-sm text-slate-500">
           No cleared collections recorded.
         </p>
@@ -1532,7 +1559,7 @@ function FeePanel({
           </div>
         </div>
       ))}
-      <h3 className="font-semibold">Razorpay transactions (current status)</h3>
+      <h3 className="font-semibold">Payment transactions (current status)</h3>
       {d.orders.map((o) => {
         const orderWithContext: RefundableOrder = {
           ...o,

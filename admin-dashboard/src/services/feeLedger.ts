@@ -30,6 +30,7 @@ export type FeeAccount = {
   billed_on: string;
   billed_paise: number;
   paid_paise: number;
+  refunded_paise?: number;
   outstanding_paise: number;
   credit_paise: number;
   overdue_paise: number;

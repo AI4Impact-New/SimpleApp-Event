@@ -117,6 +117,7 @@ def _row(
         totals = prefetched_totals
     billed = max(0, int(a["total_paise"]) + totals.get("fee_adjustment", 0))
     paid = sum(v for k, v in totals.items() if k != "fee_adjustment")
+    refunded = max(0, -totals.get("refund", 0))
     outstanding = max(0, billed - paid)
     lines = [
         dict(r)
@@ -182,6 +183,7 @@ def _row(
         **dict(a),
         "billed_paise": billed,
         "paid_paise": paid,
+        "refunded_paise": refunded,
         "outstanding_paise": outstanding,
         "credit_paise": max(0, paid - billed),
         "overdue_paise": overdue,
@@ -196,9 +198,34 @@ def _row(
 def report(actor, query):
     admin(actor)
     asof = day(query.get("as_of"))
-    m = mode(query.get("mode"))
+    raw_provider = str(query.get("provider") or "").strip().lower()
+    if raw_provider not in ("", "all", "payintelli", "ntt", "razorpay"):
+        raise ApiError(400, "Invalid payment gateway filter")
+    provider_filter = "payintelli" if raw_provider == "ntt" else ("" if raw_provider == "all" else raw_provider)
+    raw_mode = query.get("mode")
+    if not raw_mode and provider_filter:
+        from learning import payments
+        if provider_filter == "payintelli" and payments.payintelli_enabled():
+            m = payments.payintelli_credentials()["mode"]
+        elif provider_filter == "razorpay" and payments.razorpay_enabled():
+            m = payments._razorpay_credentials()["mode"]
+        else:
+            m = mode(raw_mode)
+    else:
+        m = mode(raw_mode)
     params = [m, asof]
     where = ["a.mode=%s", "a.billed_on<=%s"]
+    if provider_filter == "payintelli":
+        where.append(
+            "EXISTS (SELECT 1 FROM payment_orders po WHERE (po.fee_account_id=a.id OR po.id=a.source_order_id)"
+            " AND (coalesce(po.provider_order_id,'')<>'' OR coalesce(po.provider_payment_id,'')<>'')"
+            " AND coalesce(po.provider_order_id,'') NOT LIKE 'order_%%' AND coalesce(po.provider_payment_id,'') NOT LIKE 'pay_%%')"
+        )
+    elif provider_filter == "razorpay":
+        where.append(
+            "EXISTS (SELECT 1 FROM payment_orders po WHERE (po.fee_account_id=a.id OR po.id=a.source_order_id)"
+            " AND (coalesce(po.provider_order_id,'') LIKE 'order_%%' OR coalesce(po.provider_payment_id,'') LIKE 'pay_%%'))"
+        )
     for field, column in [("course_id", "a.course_id"), ("trainer_id", "b.trainer_id"), ("user_id", "a.user_id")]:
         if query.get(field):
             where.append(column + "=%s")
@@ -331,6 +358,14 @@ def report(actor, query):
             "f.attempted_at>=%s",
             "f.attempted_at<%s",
         ]
+        if provider_filter == "payintelli":
+            attempt_where.append(
+                "coalesce(p.provider_order_id,'') NOT LIKE 'order_%%' AND coalesce(f.provider_payment_id,'') NOT LIKE 'pay_%%'"
+            )
+        elif provider_filter == "razorpay":
+            attempt_where.append(
+                "(coalesce(p.provider_order_id,'') LIKE 'order_%%' OR coalesce(f.provider_payment_id,'') LIKE 'pay_%%')"
+            )
         attempt_params = [m, cutoff(asof) - timedelta(days=30), cutoff(asof)]
         for field, column in [
             ("course_id", "p.course_id"),
@@ -391,6 +426,7 @@ def report(actor, query):
         for k in [
             "billed_paise",
             "paid_paise",
+            "refunded_paise",
             "outstanding_paise",
             "credit_paise",
             "overdue_paise",
@@ -429,7 +465,7 @@ def report(actor, query):
         "batches": batches,
         "attempts": attempts,
         "attempt_count": failure_total,
-        "scope": "Verified Razorpay collections plus agreed fee plans and cleared offline payments. Legacy demo quotes excluded. Aging counts may overlap across installments.",
+        "scope": "Verified online collections (NTT / Razorpay) plus agreed fee plans and cleared offline payments. Legacy demo quotes excluded. Aging counts may overlap across installments.",
     }
 
 
@@ -442,7 +478,7 @@ def detail(actor, aid, query=None):
             "SELECT * FROM fee_entries WHERE account_id=%s AND effective_at<%s ORDER BY effective_at,created_at,id",
             (a["id"], cutoff(asof)),
         )
-        r["entries"] = cur.fetchall()
+        raw_entries = cur.fetchall()
         cur.execute(
             "SELECT * FROM fee_receipts WHERE account_id=%s ORDER BY created_at DESC",
             (a["id"],),
@@ -453,6 +489,24 @@ def detail(actor, aid, query=None):
             (a["id"],),
         )
         r["orders"] = cur.fetchall()
+        order_by_id = {str(o["id"]): o for o in r["orders"]}
+        seen_captures = set()
+        clean_entries = []
+        for entry in raw_entries:
+            item = dict(entry)
+            poid = str(item.get("payment_order_id") or "")
+            if item.get("kind") == "payment" and poid:
+                if poid in seen_captures:
+                    continue
+                seen_captures.add(poid)
+            linked = order_by_id.get(poid)
+            if linked and item.get("kind") == "payment" and item.get("note") == "Verified Razorpay capture":
+                po_ord = str(linked.get("provider_order_id") or "")
+                po_pay = str(linked.get("provider_payment_id") or "")
+                if not po_ord.startswith("order_") and not po_pay.startswith("pay_"):
+                    item["note"] = "Verified NTT (PayIntelli) capture"
+            clean_entries.append(item)
+        r["entries"] = clean_entries
         cur.execute(
             "SELECT action,actor_id,details,created_at FROM fee_audit WHERE account_id=%s ORDER BY created_at DESC",
             (a["id"],),
@@ -790,7 +844,7 @@ def receipt(actor, aid, body):
             if cur.fetchone():
                 raise ApiError(
                     409,
-                    "This reference is already recorded from Razorpay; do not record it offline",
+                    "This reference is already recorded from an online gateway; do not record it offline",
                 )
         if amount > _row(cur, a, today())["outstanding_paise"]:
             raise ApiError(409, "Amount exceeds the current outstanding balance")
@@ -924,7 +978,7 @@ def pay_link(actor, aid, body):
             a = own(cur, actor, aid, True)
             if a["mode"] != config["mode"]:
                 raise ApiError(
-                    409, "This fee account belongs to a different Razorpay mode"
+                    409, "This fee account belongs to a different payment mode"
                 )
             if config["mode"] == "test" and not payments.allowed_test_buyer(
                 a["email"], config
@@ -1208,6 +1262,8 @@ def _render_statement(r, query=None, fmt="pdf"):
     y -= 12
     line("Payment trail", 13)
     for e in entries:
+        if e["kind"] == "fee_adjustment":
+            continue
         line(
             e["effective_at"].astimezone(ZONE).strftime("%d %b %Y")
             + " | "

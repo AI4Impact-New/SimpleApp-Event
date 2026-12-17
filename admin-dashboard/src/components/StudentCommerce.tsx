@@ -89,7 +89,7 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
       <main className="max-w-5xl mx-auto p-5 sm:p-8 space-y-6">
         <div>
           <p className="text-sm text-primary-700 font-semibold">
-            Razorpay checkout
+            Online checkout
           </p>
           <h1 className="text-3xl font-bold mt-2">
             {checkout ? "Checkout" : "Courses & purchase history"}
@@ -184,7 +184,7 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                         setError("");
                       }
                       setOrder(updated);
-                    })} className="bg-primary-600 text-white px-4 py-3 rounded-lg disabled:opacity-50">Pay with Razorpay {order.mode === 'test' ? '· TEST' : ''}</button>
+                    })} className="bg-primary-600 text-white px-4 py-3 rounded-lg disabled:opacity-50">Pay</button>
                   )}
                   {(!locked || locked === "payintelli") && (order.available_providers?.includes("payintelli") || process.env.NEXT_PUBLIC_PAYINTELLI_ENABLED === "true") && (
                     <button disabled={busy} onClick={() => void act(async () => {
@@ -206,7 +206,7 @@ export function StudentCommerce({ checkout = false }: { checkout?: boolean }) {
                         setError("");
                       }
                       setOrder(updated);
-                    })} className="border border-primary-600 text-primary-700 bg-white px-4 py-3 rounded-lg disabled:opacity-50">Complete your payment {order.mode === 'test' ? '· TEST' : ''}</button>
+                    })} className="border border-primary-600 text-primary-700 bg-white px-4 py-3 rounded-lg disabled:opacity-50">Pay</button>
                   )}
                   <button disabled={busy} onClick={() => void act(async () => {
                     const updated = await billing.reconcile(order.id);

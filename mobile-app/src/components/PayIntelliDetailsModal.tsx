@@ -295,7 +295,7 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
               {saving ? (
                 <ActivityIndicator size="small" color={colors.white} />
               ) : (
-                <Text style={styles.submitText}>Complete your payment</Text>
+                <Text style={styles.submitText}>Pay</Text>
               )}
             </TouchableOpacity>
           </View>

@@ -117,6 +117,8 @@ def test_refund_validation_and_state_guards(monkeypatch):
         payments.refund(ADMIN, OID, {'request_id': rid})
     assert e_demo.value.status == 409
 
+    monkeypatch.setattr(payments, 'payintelli_enabled', lambda: True)
+    monkeypatch.setattr(payments, 'payintelli_credentials', lambda: {'mode': 'live', 'api_base_url': 'https://checkout-api-dev.payintelli.com', 'api_key': 'che_k', 'payment_api_key': 'shared_pay_secret', 'client_id': '100003'})
     cur_pi = _FakeCursor(_sample_order(provider_order_id='chk_1', provider_payment_id='pi_tx1'))
     _patch_db(monkeypatch, cur_pi)
     with pytest.raises(ApiError) as e_pi:
@@ -209,3 +211,172 @@ def test_handler_dispatches_admin_refund_route(monkeypatch):
     assert resp['statusCode'] == 200
     assert called['oid'] == OID
     assert called['body']['amount_paise'] == 1000
+
+
+def test_payintelli_full_refund_calls_merchant_refunds_api(monkeypatch):
+    cur = _FakeCursor(
+        _sample_order(provider_order_id='1579361622744735744', provider_payment_id='11000001272073'),
+        registrations={(UID, CID): 'registered'},
+    )
+    _patch_db(monkeypatch, cur)
+    monkeypatch.setattr(payments, 'payintelli_enabled', lambda: True)
+    monkeypatch.setattr(payments, 'payintelli_credentials', lambda: {
+        'mode': 'live',
+        'api_base_url': 'https://checkout-api-dev.payintelli.com',
+        'payment_api_base_url': 'https://payment-api-dev.payintelli.com',
+        'api_key': 'CHE_DEV_checkout_only',
+        'payment_api_key': 'PAY_DEV_payment_refund',
+        'client_id': '100003',
+    })
+
+    captured = {}
+
+    class _FakeResp:
+        def __init__(self, body):
+            self._body = json.dumps(body).encode('utf-8')
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return self._body
+
+    def fake_urlopen(req, timeout=10):
+        captured['url'] = req.full_url
+        captured['headers'] = {k.lower(): v for k, v in req.header_items()}
+        captured['body'] = json.loads(req.data.decode('utf-8'))
+        return _FakeResp({
+            'success': True,
+            'message': 'success',
+            'data': {
+                'refundId': '1580000000000000001',
+                'sessionId': '1579361622744735744',
+                'transactionId': '1579362307477446656',
+                'status': 'SUCCEEDED',
+            },
+        })
+
+    monkeypatch.setattr(payments, 'urlopen', fake_urlopen)
+    rid = str(uuid.uuid4())
+    res = payments.refund(ADMIN, OID, {'request_id': rid, 'amount_paise': 11800, 'reason': 'Student withdrew'})
+
+    assert captured['url'] == 'https://payment-api-dev.payintelli.com/en/api/v1/payments/refunds'
+    assert captured['headers']['pi-api-key'] == 'PAY_DEV_payment_refund'
+    assert captured['headers']['pi-client-id'] == '100003'
+    assert captured['headers']['pi-correlation-id'] == rid
+    assert captured['body'] == {'sessionId': '1579361622744735744', 'reason': 'Student withdrew'}
+    assert res['status'] == 'refunded'
+    assert res['refunded_paise'] == 11800
+    assert cur.registrations[(UID, CID)] == 'dropped'
+
+
+def test_payintelli_rejects_partial_and_handles_multi_webhook_keys(monkeypatch):
+    cur = _FakeCursor(
+        _sample_order(
+            status='paid',
+            provider_order_id='1579361622744735744',
+            provider_payment_id='1579362307477446656',
+        ),
+        registrations={(UID, CID): 'registered'},
+    )
+    _patch_db(monkeypatch, cur)
+    monkeypatch.setattr(payments, 'payintelli_enabled', lambda: True)
+    monkeypatch.setattr(payments, 'payintelli_credentials', lambda: {
+        'mode': 'live',
+        'api_base_url': 'https://checkout-api-dev.payintelli.com',
+        'payment_api_base_url': 'https://payment-api-dev.payintelli.com',
+        'api_key': 'CHE_DEV_checkout_only',
+        'payment_api_key': 'PAY_DEV_payment_refund',
+        'webhook_secret': 'wh_sec',
+        'webhook_api_keys': ['key_primary', 'key_secondary'],
+        'client_id': '100003',
+    })
+
+    rid = str(uuid.uuid4())
+    with pytest.raises(ApiError) as e_part:
+        payments.refund(ADMIN, OID, {'request_id': rid, 'amount_paise': 5000})
+    assert e_part.value.status == 409 and 'full refund' in str(e_part.value).lower()
+
+    monkeypatch.setattr(payments, 'payintelli_request', lambda *a, **kw: {'status': 'PENDING'})
+    with pytest.raises(ApiError) as e_pend:
+        payments.refund(ADMIN, OID, {'request_id': rid})
+    assert e_pend.value.status == 409 and 'pending' in str(e_pend.value).lower()
+    assert cur.row['status'] == 'paid'
+
+    import hashlib, hmac
+    body = json.dumps({'event': 'PAYMENT_COMPLETED', 'checkoutId': '1579361622744735744', 'transactionId': '1579362307477446656', 'status': 'SUCCESS'})
+    sig = 'sha256=' + hmac.new(b'wh_sec', body.encode(), hashlib.sha256).hexdigest()
+    monkeypatch.setattr(payments, 'execute_query', lambda *a, **kw: {'body_sha256': hashlib.sha256(body.encode()).hexdigest()})
+    assert payments.payintelli_webhook({'body': body, 'headers': {'pi-api-key': 'key_secondary', 'pi-signature': sig}}) == {'received': True, 'duplicate': True}
+    with pytest.raises(ApiError) as bad_wh:
+        payments.payintelli_webhook({'body': body, 'headers': {'pi-api-key': 'wrong_key', 'pi-signature': sig}})
+    assert bad_wh.value.status == 401
+
+
+def test_fee_ledger_refunded_paise_ntt_capture_label_and_dedup(monkeypatch):
+    from learning import fee_ledger
+
+    aid = str(uuid.uuid4())
+    oid = str(uuid.uuid4())
+    acct = {
+        'id': aid,
+        'user_id': UID,
+        'course_id': CID,
+        'course_title': 'Applied AI',
+        'name': 'QA Learner',
+        'email': 'student@example.invalid',
+        'total_paise': 11800,
+        'billed_on': datetime.date(2026, 12, 14),
+        'mode': 'test',
+    }
+    raw_entries = [
+        {'id': 'e1', 'kind': 'payment', 'amount_paise': 11800, 'payment_order_id': oid, 'reference': '1579362307477446656', 'note': 'Verified Razorpay capture'},
+        {'id': 'e2', 'kind': 'payment', 'amount_paise': 11800, 'payment_order_id': oid, 'reference': 'pi_1579361622744735744', 'note': 'Verified Razorpay capture'},
+        {'id': 'e3', 'kind': 'refund', 'amount_paise': -11800, 'payment_order_id': oid, 'reference': '1579362307477446656', 'note': 'Verified cumulative refund'},
+        {'id': 'e4', 'kind': 'fee_adjustment', 'amount_paise': -11800, 'payment_order_id': oid, 'reference': '1579362307477446656', 'note': 'Refund reduces agreed fee'},
+    ]
+    orders = [
+        {'id': oid, 'status': 'refunded', 'total_paise': 11800, 'refunded_paise': 11800, 'provider_order_id': '1579361622744735744', 'provider_payment_id': '1579362307477446656', 'created_at': NOW},
+    ]
+
+    class _DetailCur:
+        def __init__(self):
+            self._rows = []
+
+        def execute(self, sql, params=()):
+            q = ' '.join(sql.split())
+            if 'GROUP BY kind' in q:
+                self._rows = [{'kind': 'payment', 'amount': 11800}, {'kind': 'refund', 'amount': -11800}, {'kind': 'fee_adjustment', 'amount': -11800}]
+            elif 'FROM fee_entries WHERE account_id=%s' in q:
+                self._rows = raw_entries
+            elif 'FROM payment_orders WHERE fee_account_id=%s' in q:
+                self._rows = orders
+            else:
+                self._rows = []
+
+        def fetchall(self):
+            return list(self._rows)
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+    @contextmanager
+    def _ctx():
+        yield _DetailCur()
+
+    monkeypatch.setattr(fee_ledger, 'get_db_cursor', _ctx)
+    monkeypatch.setattr(fee_ledger, 'own', lambda cur, actor, _aid: acct)
+    monkeypatch.setattr(fee_ledger, '_schedule', lambda cur, _aid, asof: [])
+
+    res = fee_ledger.detail(ADMIN, aid)
+    assert res['refunded_paise'] == 11800
+    assert res['billed_paise'] == 0 and res['paid_paise'] == 0
+    assert [e['id'] for e in res['entries']] == ['e1', 'e3', 'e4']
+    assert res['entries'][0]['note'] == 'Verified NTT (PayIntelli) capture'
+
+    with pytest.raises(ApiError) as bad_provider:
+        fee_ledger.report(ADMIN, {'provider': 'stripe'})
+    assert bad_provider.value.status == 400

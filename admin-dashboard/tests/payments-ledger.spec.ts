@@ -212,7 +212,7 @@ test("ledger has real grouping, a student trail and secure QR checkout", async (
   page,
 }) => {
   const { calls } = await setup(page);
-  await expect(page.getByText("TEST MODE — simulated Razorpay")).toBeVisible();
+  await expect(page.getByText("TEST MODE — simulated payments")).toBeVisible();
   await openStudent(page);
   await page
     .getByRole("button", { name: "Create payment link", exact: true })

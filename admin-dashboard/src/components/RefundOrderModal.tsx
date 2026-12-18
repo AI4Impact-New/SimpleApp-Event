@@ -9,15 +9,38 @@ export type RefundableOrder = {
   status: string;
   total_paise: number;
   refunded_paise?: number;
+  provider?: "razorpay" | "payintelli";
+  payment_provider?: string;
+  provider_order_id?: string;
   provider_payment_id?: string;
   buyer_email?: string;
   course_title?: string;
   demo?: boolean;
 };
 
-export function canRefundOrder(order: RefundableOrder): boolean {
+export function isPayIntelliOrder(order: RefundableOrder): boolean {
+  if (
+    order.provider_payment_id?.startsWith("pay_") ||
+    order.provider_order_id?.startsWith("order_")
+  ) {
+    return false;
+  }
   return (
-    !order.demo &&
+    order.provider === "payintelli" ||
+    Boolean(order.provider_order_id || order.provider_payment_id)
+  );
+}
+
+export function canRefundOrder(order: RefundableOrder): boolean {
+  if (order.demo) return false;
+  if (isPayIntelliOrder(order)) {
+    return (
+      order.status === "paid" &&
+      (order.refunded_paise ?? 0) === 0 &&
+      Boolean(order.provider_order_id || order.provider_payment_id)
+    );
+  }
+  return (
     (order.status === "paid" || order.status === "partially_refunded") &&
     Boolean(order.provider_payment_id?.startsWith("pay_")) &&
     (order.refunded_paise ?? 0) < order.total_paise
@@ -55,6 +78,7 @@ export function RefundOrderModal({ order, onClose, onRefunded }: Props) {
 
   if (!order) return null;
 
+  const payintelliFullOnly = isPayIntelliOrder(order);
   const parsedRupees = Number(amountInput);
   const validDecimals =
     amountInput.trim() !== "" &&
@@ -161,21 +185,25 @@ export function RefundOrderModal({ order, onClose, onRefunded }: Props) {
                 min="0.01"
                 max={(remainingPaise / 100).toFixed(2)}
                 required
+                readOnly={payintelliFullOnly}
                 disabled={submitting}
                 value={amountInput}
                 onChange={(e) => {
+                  if (payintelliFullOnly) return;
                   setError("");
                   setAmountInput(e.target.value);
                 }}
-                className="w-full rounded-r-lg py-2 pr-3 text-sm outline-none disabled:bg-slate-50"
+                className="w-full rounded-r-lg py-2 pr-3 text-sm outline-none disabled:bg-slate-50 read-only:bg-slate-50"
               />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
-              {isFullRefund
-                ? "This will be a full refund. Change amount for a partial refund."
-                : isValidAmount
-                  ? `This will be a partial refund (${money(remainingPaise - amountPaise)} will remain paid).`
-                  : `Enter up to ${money(remainingPaise)}.`}
+              {payintelliFullOnly
+                ? "NTT (PayIntelli) supports full refunds only."
+                : isFullRefund
+                  ? "This will be a full refund. Change amount for a partial refund."
+                  : isValidAmount
+                    ? `This will be a partial refund (${money(remainingPaise - amountPaise)} will remain paid).`
+                    : `Enter up to ${money(remainingPaise)}.`}
             </p>
             {isFullRefund && (
               <p className="mt-1 text-xs text-amber-700">
@@ -201,7 +229,7 @@ export function RefundOrderModal({ order, onClose, onRefunded }: Props) {
                   type="text"
                   maxLength={200}
                   disabled={submitting}
-                  placeholder="Reason or note stored on Razorpay refund"
+                  placeholder="Reason or note stored on refund"
                   value={comments}
                   onChange={(e) => setComments(e.target.value)}
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-primary-600 focus:ring-1 focus:ring-primary-600"

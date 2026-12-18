@@ -333,7 +333,7 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
           <Text style={styles.label}>Status</Text>
           <Text style={[styles.status, { color: statusDisplay.color }]}>{statusDisplay.label}</Text>
           {!order.demo && order.status === 'paid' ? <Text style={styles.muted}>Your payment has been verified. Your course is available in My learning.</Text> : null}
-          {!order.demo && order.status === 'pending' ? <Text style={styles.muted}>Click "Pay securely" below to complete your enrollment. If you were already charged, use Check payment status.</Text> : null}
+          {!order.demo && order.status === 'pending' ? <Text style={styles.muted}>Click "Pay" below to complete your enrollment. If you were already charged, use Check payment status.</Text> : null}
           {order.status === 'pending' ? (
             <Text style={styles.muted}>
               {linkExpired ? 'Expired' : 'Link expires'} {formatLocalDateTime(order.expires_at)}
@@ -408,7 +408,7 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
         {!order.demo && pending && canPayWithProvider(order, 'payintelli') ? (
           <TouchableOpacity accessibilityRole="button" style={styles.primaryBtn} disabled={paying} onPress={() => void pay('payintelli')}>
             <Text style={styles.primaryText}>
-              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Complete your payment · TEST' : 'Complete your payment'}
+              {paying ? 'Opening secure checkout…' : 'Pay'}
             </Text>
           </TouchableOpacity>
         ) : null}
@@ -420,7 +420,7 @@ export function CheckoutScreen({ orderId, onBack, onOpenLearning }: CheckoutScre
             onPress={() => void pay('razorpay')}
           >
             <Text style={canPayWithProvider(order, 'payintelli') ? styles.secondaryText : styles.primaryText}>
-              {paying ? 'Opening secure checkout…' : order.mode === 'test' ? 'Pay securely via Razorpay · TEST' : 'Pay securely via Razorpay'}
+              {paying ? 'Opening secure checkout…' : 'Pay'}
             </Text>
           </TouchableOpacity>
         ) : null}

@@ -172,27 +172,43 @@ def payintelli_credentials():
         value = {
             'mode': os.environ.get('PAYINTELLI_MODE', 'test'),
             'api_base_url': os.environ.get('PAYINTELLI_BASE_URL', 'https://checkout-api-dev.payintelli.com'),
+            'payment_api_base_url': os.environ.get('PAYINTELLI_PAYMENT_BASE_URL', ''),
             'api_key': os.environ.get('PAYINTELLI_API_KEY', ''),
+            'payment_api_key': os.environ.get('PAYINTELLI_PAYMENT_API_KEY', '') or os.environ.get('PAYINTELLI_REFUND_API_KEY', ''),
             'client_id': os.environ.get('PAYINTELLI_CLIENT_ID', ''),
             'webhook_secret': os.environ.get('PAYINTELLI_WEBHOOK_SECRET', ''),
             'webhook_api_key': os.environ.get('PAYINTELLI_WEBHOOK_API_KEY', ''),
+            'webhook_api_keys': os.environ.get('PAYINTELLI_WEBHOOK_API_KEYS', ''),
             'environment': os.environ.get('PAYINTELLI_ENVIRONMENT', 'development'),
             'test_buyer_emails': [e.strip() for e in raw_emails.split(',') if e.strip()],
         }
     mode = value.get('mode', 'test')
     base_url = str(value.get('api_base_url') or os.environ.get('PAYINTELLI_BASE_URL', 'https://checkout-api-dev.payintelli.com')).rstrip('/')
+    raw_payment_url = str(value.get('payment_api_base_url') or os.environ.get('PAYINTELLI_PAYMENT_BASE_URL', '')).strip().rstrip('/')
+    payment_base_url = raw_payment_url or (base_url.replace('checkout-api', 'payment-api', 1) if 'checkout-api' in base_url else base_url)
     api_key = str(value.get('api_key') or '').strip()
+    payment_api_key = str(value.get('refund_api_key') or value.get('payment_api_key') or os.environ.get('PAYINTELLI_REFUND_API_KEY', '') or os.environ.get('PAYINTELLI_PAYMENT_API_KEY', '') or api_key).strip()
+    raw_wh_keys = []
+    for candidate in (value.get('webhook_api_key'), value.get('webhook_api_keys')):
+        if isinstance(candidate, list):
+            raw_wh_keys.extend(str(k).strip() for k in candidate if str(k).strip())
+        elif isinstance(candidate, str) and candidate.strip():
+            raw_wh_keys.extend(k.strip() for k in candidate.split(',') if k.strip())
+    webhook_api_keys = list(dict.fromkeys(raw_wh_keys))
     client_id = str(value.get('client_id') or '').strip()
-    if mode not in ('test', 'live') or not api_key or not client_id.isdigit() or not base_url.startswith(('https://', 'http://localhost', 'http://127.0.0.1')):
+    if mode not in ('test', 'live') or not api_key or not client_id.isdigit() or not base_url.startswith(('https://', 'http://localhost', 'http://127.0.0.1')) or not payment_base_url.startswith(('https://', 'http://localhost', 'http://127.0.0.1')):
         raise ApiError(503, 'PayIntelli payment configuration is unavailable')
     normalized = {
         **value,
         'mode': mode,
         'api_base_url': base_url,
+        'payment_api_base_url': payment_base_url,
         'api_key': api_key,
+        'payment_api_key': payment_api_key,
         'client_id': client_id,
         'webhook_secret': str(value.get('webhook_secret') or ''),
-        'webhook_api_key': str(value.get('webhook_api_key') or '').strip(),
+        'webhook_api_key': webhook_api_keys[0] if webhook_api_keys else '',
+        'webhook_api_keys': webhook_api_keys,
         'environment': str(value.get('environment') or ('production' if mode == 'live' else 'development')),
         'test_buyer_emails': value.get('test_buyer_emails') or [],
     }
@@ -310,20 +326,36 @@ def provider(method, path, data=None):
         raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
 
 
-def payintelli_request(method, path, data=None, config=None):
+def _payintelli_payment_base_url(config):
+    explicit = str((config or {}).get('payment_api_base_url') or '').strip().rstrip('/')
+    if explicit:
+        return explicit
+    checkout_base = str((config or {}).get('api_base_url') or 'https://checkout-api-dev.payintelli.com').strip().rstrip('/')
+    return checkout_base.replace('checkout-api', 'payment-api', 1) if 'checkout-api' in checkout_base else checkout_base
+
+
+def _payintelli_payment_api_key(config):
+    return str((config or {}).get('payment_api_key') or (config or {}).get('api_key') or '').strip()
+
+
+def payintelli_request(method, path, data=None, config=None, headers=None, base_url=None, api_key=None, surface_client_errors=False):
     """Server-to-server HTTP helper for PayIntelli API using pi-api-key and pi-client-id headers."""
     cfg = config or payintelli_credentials()
-    url = cfg['api_base_url'].rstrip('/') + '/' + path.lstrip('/')
+    root_url = str(base_url or cfg['api_base_url']).rstrip('/')
+    url = root_url + '/' + path.lstrip('/')
+    req_headers = {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'pi-api-key': str(api_key or cfg['api_key']),
+        'pi-client-id': str(cfg['client_id']),
+    }
+    if headers:
+        req_headers.update(headers)
     req = Request(
         url,
         method=method,
         data=json.dumps(data).encode() if data is not None else None,
-        headers={
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'pi-api-key': cfg['api_key'],
-            'pi-client-id': str(cfg['client_id']),
-        },
+        headers=req_headers,
     )
     try:
         with urlopen(req, timeout=10) as resp:
@@ -332,6 +364,17 @@ def payintelli_request(method, path, data=None, config=None):
                 return parsed['data']
             return parsed
     except HTTPError as exc:
+        if surface_client_errors:
+            if exc.code in (401, 403):
+                raise ApiError(502, 'PayIntelli payment API credentials do not allow refunds; check payment API key configuration') from None
+            if exc.code in (400, 404, 409, 422):
+                try:
+                    err_body = json.loads(exc.read().decode('utf-8'))
+                    msg = str((err_body or {}).get('message') or (err_body or {}).get('detail') or '').strip()
+                    if msg:
+                        raise ApiError(409, msg[:240]) from None
+                except (ValueError, UnicodeDecodeError, AttributeError):
+                    pass
         # Never log provider bodies, credentials or buyer details.
         logger.warning('PayIntelli %s %s returned HTTP %s', method, path, exc.code)
         raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
@@ -813,7 +856,9 @@ def apply_payintelli_payment(payload):
     client_order_id = str(payload.get('clientOrderId') or '').strip()
     if not checkout_id and not client_order_id:
         raise ApiError(400, 'Missing PayIntelli order identifier')
-    txn_ref = str(payload.get('providerTransactionId') or payload.get('transactionId') or (f'pi_{checkout_id}' if checkout_id else '')).strip()
+    pi_txn_id = str(payload.get('transactionId') or '').strip()
+    prov_txn_id = str(payload.get('providerTransactionId') or '').strip()
+    txn_ref = pi_txn_id or prov_txn_id or (f'pi_{checkout_id}' if checkout_id else '')
     if not txn_ref:
         raise ApiError(400, 'Missing PayIntelli payment reference')
     raw_status = str(payload.get('status') or '').strip().upper()
@@ -888,8 +933,53 @@ def reconcile(actor, oid):
     return get(actor, oid)
 
 
+def _refund_payintelli_order(cur, row, oid, rid, reason, total_paise, current_refunded, requested_amount):
+    if not payintelli_enabled():
+        raise ApiError(503, 'PayIntelli refunds are not configured on the server')
+    pi_config = payintelli_credentials()
+    if row['mode'] != pi_config['mode']:
+        raise ApiError(409, 'Payment mode mismatch')
+    if current_refunded > 0:
+        raise ApiError(409, 'PayIntelli orders do not support incremental refunds')
+    if requested_amount is not None and requested_amount != total_paise:
+        raise ApiError(409, 'NTT (PayIntelli) refunds currently support full refund amount only')
+
+    prov_order = str(row.get('provider_order_id') or '').strip()
+    prov_pay = str(row.get('provider_payment_id') or '').strip()
+    refund_payload = {}
+    if re.fullmatch(r'[1-9]\d{0,18}', prov_order):
+        refund_payload['sessionId'] = prov_order
+    elif re.fullmatch(r'[1-9]\d{0,18}', prov_pay):
+        refund_payload['transactionId'] = prov_pay
+    else:
+        raise ApiError(409, 'Order does not have a valid PayIntelli checkout or transaction reference')
+    if reason:
+        refund_payload['reason'] = reason
+
+    refund_resp = payintelli_request(
+        'POST',
+        '/en/api/v1/payments/refunds',
+        refund_payload,
+        config=pi_config,
+        headers={'pi-correlation-id': rid},
+        base_url=_payintelli_payment_base_url(pi_config),
+        api_key=_payintelli_payment_api_key(pi_config),
+        surface_client_errors=True,
+    ) or {}
+    refund_status = str(refund_resp.get('status') or '').strip().upper()
+    if refund_status == 'FAILED':
+        failure_code = str(refund_resp.get('failureCode') or '').strip()
+        msg = f'Refund was rejected by NTT (PayIntelli) ({failure_code})' if failure_code else 'Refund was rejected by NTT (PayIntelli)'
+        raise ApiError(409, msg[:240])
+    if refund_status == 'PENDING':
+        raise ApiError(409, 'Refund is still pending with NTT (PayIntelli). Retry shortly using the same request to confirm.')
+    if refund_status != 'SUCCEEDED':
+        raise ApiError(502, 'Payment provider returned an unexpected refund status; check order before retrying')
+    return _finalize_order_settlement(cur, row, prov_pay or f'pi_{prov_order}', total_paise, 'payintelli', 'payintelli')
+
+
 def refund(actor, oid, body=None):
-    """Issues a full or partial Razorpay refund for a captured order from the Admin Portal."""
+    """Issues a full or partial Razorpay or NTT (PayIntelli) refund from the Admin Portal."""
     admin(actor)
     if body is not None and not isinstance(body, dict):
         raise ApiError(400, 'Invalid refund payload')
@@ -908,9 +998,6 @@ def refund(actor, oid, body=None):
             raise ApiError(400, 'Refund reason must be at most 200 characters')
     raw_amount = payload.get('amount_paise')
     requested_amount = None if raw_amount is None else integer(raw_amount, 1, 100_000_000, 'amount_paise')
-    config = credentials()
-    if 'key_id' not in config or 'key_secret' not in config:
-        config = _razorpay_credentials()
     with get_db_cursor() as cur:
         cur.execute('SELECT * FROM payment_orders WHERE id=%s FOR UPDATE', (oid,))
         row = cur.fetchone()
@@ -922,18 +1009,27 @@ def refund(actor, oid, body=None):
             raise ApiError(409, 'Order is already fully refunded')
         if row['status'] not in ('paid', 'partially_refunded'):
             raise ApiError(409, 'Only paid or partially refunded orders can be refunded')
-        prov_pay = str(row.get('provider_payment_id') or '').strip()
-        if not prov_pay:
-            raise ApiError(409, 'Order does not have a captured payment reference')
-        if not re.fullmatch(r'pay_[A-Za-z0-9]+', prov_pay):
-            raise ApiError(409, 'Direct refunds from Admin Portal are currently supported for Razorpay payments. Process PayIntelli refunds in the NTT portal.')
-        if row['mode'] != config['mode']:
-            raise ApiError(409, 'Payment mode mismatch')
         total_paise = int(row['total_paise'])
         current_refunded = int(row.get('refunded_paise') or 0)
         remaining_paise = total_paise - current_refunded
         if remaining_paise <= 0:
             raise ApiError(409, 'Order is already fully refunded')
+
+        prov_pay = str(row.get('provider_payment_id') or '').strip()
+        prov_order = str(row.get('provider_order_id') or '').strip()
+        is_razorpay = prov_pay.startswith('pay_') or prov_order.startswith('order_')
+        if not is_razorpay and _order_provider(row) == 'payintelli':
+            return _refund_payintelli_order(cur, row, oid, rid, reason, total_paise, current_refunded, requested_amount)
+
+        config = credentials()
+        if 'key_id' not in config or 'key_secret' not in config:
+            config = _razorpay_credentials()
+        if not prov_pay:
+            raise ApiError(409, 'Order does not have a captured payment reference')
+        if not re.fullmatch(r'pay_[A-Za-z0-9]+', prov_pay):
+            raise ApiError(409, 'Order does not have a valid payment reference')
+        if row['mode'] != config['mode']:
+            raise ApiError(409, 'Payment mode mismatch')
         amount_paise = remaining_paise if requested_amount is None else requested_amount
         if amount_paise > remaining_paise:
             raise ApiError(409, f'Refund amount exceeds remaining refundable balance (₹{remaining_paise / 100:.2f})')
@@ -1024,10 +1120,13 @@ def payintelli_webhook(event):
     if len(raw) > 200000:
         raise ApiError(413, 'Webhook too large')
     headers = {k.lower(): v for k, v in (event.get('headers') or {}).items()}
-    webhook_api_key = str(config.get('webhook_api_key') or '').strip()
-    if webhook_api_key:
+    allowed_wh_keys = [str(k).strip() for k in (config.get('webhook_api_keys') or []) if str(k).strip()]
+    single_wh_key = str(config.get('webhook_api_key') or '').strip()
+    if single_wh_key and single_wh_key not in allowed_wh_keys:
+        allowed_wh_keys.append(single_wh_key)
+    if allowed_wh_keys:
         supplied_api_key = str(headers.get('pi-api-key', '')).strip()
-        if not supplied_api_key or not hmac.compare_digest(webhook_api_key, supplied_api_key):
+        if not supplied_api_key or not any(hmac.compare_digest(k, supplied_api_key) for k in allowed_wh_keys):
             raise ApiError(401, 'Invalid webhook API key')
     supplied = str(headers.get('pi-signature', '')).strip()
     expected = 'sha256=' + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()

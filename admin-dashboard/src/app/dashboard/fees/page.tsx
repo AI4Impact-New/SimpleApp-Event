@@ -105,7 +105,6 @@ export default function Fees() {
             {activeGatewayInfo ? (
               <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 border border-emerald-200">
                 Active: {activeGatewayInfo.label}
-                {activeGatewayInfo.mode ? ` · ${activeGatewayInfo.mode} mode` : ""}
               </span>
             ) : (
               <span className="inline-flex items-center rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 border border-amber-200">
@@ -132,16 +131,9 @@ export default function Fees() {
                   } disabled:cursor-not-allowed disabled:opacity-60`}
                 >
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-gray-900">
-                        {p.label}
-                      </span>
-                      {p.mode && (
-                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
-                          {p.mode}
-                        </span>
-                      )}
-                    </div>
+                    <span className="font-semibold text-gray-900">
+                      {p.label}
+                    </span>
                     <p className="mt-1 text-xs text-gray-600">
                       {!p.enabled
                         ? "Not enabled in server configuration"
@@ -170,9 +162,6 @@ export default function Fees() {
         </section>
       )}
       <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
-        {activeGatewayInfo?.mode === "test"
-          ? `${activeGatewayInfo.label} test checkout is restricted to authorized QA accounts. `
-          : ""}
         Verified capture grants course access. Historical demo orders do not enrol students.
       </p>
       {error && (

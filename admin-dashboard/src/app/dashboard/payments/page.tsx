@@ -406,12 +406,6 @@ export default function PaymentsLedger() {
           {notice}
         </p>
       )}
-      {report?.mode === "test" && (
-        <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm">
-          TEST MODE — simulated payments and test fee plans. These are
-          not live revenue.
-        </p>
-      )}
       {isHistorical && (
         <p className="rounded bg-blue-50 p-3 text-sm">
           Historical view: balances use recorded events up to the end of {asOf}{" "}

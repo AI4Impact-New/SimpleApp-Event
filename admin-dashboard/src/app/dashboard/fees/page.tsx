@@ -131,18 +131,9 @@ export default function Fees() {
                   } disabled:cursor-not-allowed disabled:opacity-60`}
                 >
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-gray-900">
-                        {p.label}
-                      </span>
-                      {p.mode &&
-                        !(p.id === "payintelli" && p.mode === "test") &&
-                        !(p.id === "razorpay" && p.mode === "live") && (
-                          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
-                            {p.mode}
-                          </span>
-                        )}
-                    </div>
+                    <span className="font-semibold text-gray-900">
+                      {p.label}
+                    </span>
                     <p className="mt-1 text-xs text-gray-600">
                       {!p.enabled
                         ? "Not enabled in server configuration"

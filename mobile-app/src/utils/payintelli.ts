@@ -17,7 +17,65 @@ export type PayIntelliCheckoutResult = {
 
 const DEFAULT_SDK_URL =
   process.env.EXPO_PUBLIC_PAYINTELLI_SDK_URL ||
-  'https://unpkg.com/payintelli-sdk@1.0.1-beta.20261125101314/dist/payintelli-sdk.min.js';
+  'https://unpkg.com/payintelli-sdk@1.3.0/dist/payintelli-sdk.min.js';
+
+function unwrapPayload(payload: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!payload || typeof payload !== 'object') return {};
+  const dataObj =
+    payload.data && typeof payload.data === 'object' ? (payload.data as Record<string, unknown>) : {};
+  return { ...payload, ...dataObj };
+}
+
+function hasAtomPayload(payload: Record<string, unknown> | undefined): boolean {
+  const merged = unwrapPayload(payload);
+  const atom = merged.atom as Record<string, unknown> | undefined;
+  const atomDetails = merged.atomDetails as Record<string, unknown> | undefined;
+  const action = merged.action as Record<string, unknown> | undefined;
+  return Boolean(
+    merged.nttData ||
+      merged.ntt_data ||
+      merged.atomTokenId ||
+      merged.atom_token_id ||
+      atom?.atomTokenId ||
+      atomDetails?.atomTokenId ||
+      String(merged.gateway || '').toLowerCase() === 'atom' ||
+      String(merged.provider || '').toLowerCase() === 'atom' ||
+      String(action?.type || '').toLowerCase() === 'atom'
+  );
+}
+
+function hasSdkCheckoutUrl(payload: Record<string, unknown> | undefined): boolean {
+  const merged = unwrapPayload(payload);
+  const url = merged.sdkCheckoutUrl ?? merged.sdk_checkout_url;
+  return typeof url === 'string' && url.trim().length > 0;
+}
+
+function getRedirectUrl(payload: Record<string, unknown> | undefined): string {
+  const merged = unwrapPayload(payload);
+  const action = merged.action as Record<string, unknown> | undefined;
+  const raw =
+    merged.checkout_url ??
+    merged.checkoutUrl ??
+    merged.redirect_url ??
+    merged.redirectUrl ??
+    merged.url ??
+    (String(action?.type || '').toLowerCase() === 'redirect' ? action?.url : '');
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function resolveBaseUrl(environment?: PayIntelliSessionConfig['environment']): string {
+  switch (environment) {
+    case 'production':
+      return 'https://checkout.payintelli.com';
+    case 'staging':
+      return 'https://checkout-staging.payintelli.com';
+    case 'devserver':
+      return 'http://localhost:8080';
+    case 'development':
+    default:
+      return 'https://checkout-dev.payintelli.com';
+  }
+}
 
 function buildPayIntelliHtml(session: PayIntelliSessionConfig): string {
   const safeInit = JSON.stringify({
@@ -34,17 +92,24 @@ function buildPayIntelliHtml(session: PayIntelliSessionConfig): string {
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; background: #f8fafc; color: #334155; }
+    html, body { margin: 0; padding: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f8fafc; color: #334155; }
+    #status { display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; text-align: center; box-sizing: border-box; }
+    #pi-checkout-container { width: 100%; }
   </style>
 </head>
 <body>
   <p id="status">Opening PayIntelli checkout...</p>
+  <div id="pi-checkout-container"></div>
   <script>
     (function () {
       function post(msg) {
         if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
           window.ReactNativeWebView.postMessage(JSON.stringify(msg));
         }
+      }
+      function hideStatus() {
+        var el = document.getElementById('status');
+        if (el) el.style.display = 'none';
       }
       // AtomCheckoutService.openModal never invokes onSuccess; instead atomcheckout.js
       // submits a POST form to returnUrl 100ms after submitForm, navigating away and
@@ -67,16 +132,19 @@ function buildPayIntelliHtml(session: PayIntelliSessionConfig): string {
           var sdk = (GlobalSdk.isInitialized && GlobalSdk.isInitialized() && GlobalSdk.getInstance)
             ? GlobalSdk.getInstance()
             : GlobalSdk.init(${safeInit});
-          sdk.checkout.openPopup(${safePayload}, {
+          var container = document.getElementById('pi-checkout-container');
+          sdk.checkout.open(${safePayload}, {
+            container: container,
             onSuccess: function (data) { post({ type: 'success', data: data }); },
             onClose: function () { post({ type: 'dismiss' }); },
             onError: function (err) {
               var message = typeof err === 'string' ? err : (err && err.message) || 'PayIntelli checkout failed.';
               post({ type: 'error', message: message });
             }
-          }).catch(function (err) {
-            post({ type: 'error', message: (err && err.message) || 'Could not open PayIntelli checkout.' });
           });
+          if (container && container.firstChild) {
+            hideStatus();
+          }
         } catch (e) {
           post({ type: 'error', message: (e && e.message) || 'Could not initialize PayIntelli checkout.' });
         }
@@ -187,8 +255,13 @@ export async function openPayIntelli(
   session: PayIntelliSessionConfig,
   _fallbackCheckoutUrl?: string
 ): Promise<PayIntelliCheckoutResult> {
-  const payloadUrl = typeof session.payload?.checkout_url === 'string' ? session.payload.checkout_url : '';
-  const hasUrlOnly = Boolean(payloadUrl && /^https?:\/\//i.test(payloadUrl) && !session.payload?.nttData);
+  const payloadUrl = getRedirectUrl(session.payload);
+  const hasUrlOnly = Boolean(
+    payloadUrl &&
+      /^https?:\/\//i.test(payloadUrl) &&
+      !hasAtomPayload(session.payload) &&
+      !hasSdkCheckoutUrl(session.payload)
+  );
 
   const urlCompletionScript = `(function () {
     if (window.__piCompletionObserver) return;
@@ -221,7 +294,7 @@ export async function openPayIntelli(
       : {
           title: 'PayIntelli Checkout',
           html: buildPayIntelliHtml(session),
-          baseUrl: 'https://checkout.payintelli.com',
+          baseUrl: resolveBaseUrl(session.environment),
           injectedJavaScriptBeforeContentLoaded: buildAtomSubmitBridgeScript(atomReturnUrl),
         }
   );

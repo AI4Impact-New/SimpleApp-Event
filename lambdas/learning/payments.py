@@ -176,6 +176,7 @@ def payintelli_credentials():
             'api_key': os.environ.get('PAYINTELLI_API_KEY', ''),
             'payment_api_key': os.environ.get('PAYINTELLI_PAYMENT_API_KEY', '') or os.environ.get('PAYINTELLI_REFUND_API_KEY', ''),
             'client_id': os.environ.get('PAYINTELLI_CLIENT_ID', ''),
+            'checkout_provider': os.environ.get('PAYINTELLI_CHECKOUT_PROVIDER', ''),
             'webhook_secret': os.environ.get('PAYINTELLI_WEBHOOK_SECRET', ''),
             'webhook_api_key': os.environ.get('PAYINTELLI_WEBHOOK_API_KEY', ''),
             'webhook_api_keys': os.environ.get('PAYINTELLI_WEBHOOK_API_KEYS', ''),
@@ -608,7 +609,13 @@ def _build_payintelli_create_payload(row, buyer_user, config, course_slug=None, 
     last_name = (' '.join(parts[1:]) if len(parts) > 1 else 'Learner')[:50]
     success_url, cancel_url, webhook_url = _payintelli_urls(str(row['id']), config)
     total_paise = int(row['total_paise'])
-    amount_major = float(Decimal(total_paise) / Decimal(100))
+    checkout_provider = str(config.get('checkout_provider') or '').strip().upper()
+    if checkout_provider == 'PAYINTELLI':
+        amount = total_paise
+    elif checkout_provider == 'NTTDATA':
+        amount = float(Decimal(total_paise) / Decimal(100))
+    else:
+        raise ApiError(503, 'Configure the PayIntelli client checkout_provider as PAYINTELLI or NTTDATA')
     buyer = buyer_user or {}
     user_details = {
         'firstName': first_name,
@@ -630,7 +637,7 @@ def _build_payintelli_create_payload(row, buyer_user, config, course_slug=None, 
     return {
         'clientOrderDetails': {'clientOrderId': str(row['id'])},
         'userDetails': user_details,
-        'transaction': {'amount': amount_major, 'currency': 'INR'},
+        'transaction': {'amount': amount, 'currency': 'INR'},
         'notification': notification,
         'products': [_payintelli_product_line(row, course_slug=course_slug, installment_number=installment_number)],
     }

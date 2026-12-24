@@ -134,7 +134,8 @@ def test_resolve_provider_respects_monkeypatched_enabled(monkeypatch):
     assert err.value.status == 503
 
 
-def test_payintelli_checkout_preserves_sdk_checkout_url(monkeypatch):
+@pytest.mark.parametrize(('provider', 'expected_amount'), [('PAYINTELLI', 4719882), ('NTTDATA', 47198.82)])
+def test_payintelli_checkout_preserves_sdk_checkout_url(monkeypatch, provider, expected_amount):
     from contextlib import contextmanager
 
     order = {
@@ -144,10 +145,10 @@ def test_payintelli_checkout_preserves_sdk_checkout_url(monkeypatch):
         'course_title': 'Applied AI',
         'buyer_email': 'student@example.invalid',
         'buyer_name': 'Student',
-        'marked_price_paise': 11800,
+        'marked_price_paise': 4719882,
         'discount_bps': 0,
         'discount_paise': 0,
-        'total_paise': 11800,
+        'total_paise': 4719882,
         'mode': 'test',
         'status': 'pending',
         'provider_order_id': None,
@@ -185,16 +186,21 @@ def test_payintelli_checkout_preserves_sdk_checkout_url(monkeypatch):
         yield _Cur()
 
     monkeypatch.setattr(payments, 'get_db_cursor', _ctx)
-    monkeypatch.setattr(payments, 'payintelli_request', lambda *a, **kw: {
-        'checkoutId': 'chk_iframe_1',
-        'transactionId': 'txn_iframe_1',
-        'checkoutUrl': 'https://checkout-dev.payintelli.com/en/checkoutpage?checkoutId=chk_iframe_1',
-        'sdkCheckoutUrl': 'https://checkout-dev.payintelli.com/en/checkout-sdk-page?checkoutId=chk_iframe_1',
-    })
+    def create_checkout(method, path, payload, config):
+        assert payload['transaction'] == {'amount': expected_amount, 'currency': 'INR'}
+        return {
+            'checkoutId': 'chk_iframe_1',
+            'transactionId': 'txn_iframe_1',
+            'checkoutUrl': 'https://checkout-dev.payintelli.com/en/checkoutpage?checkoutId=chk_iframe_1',
+            'sdkCheckoutUrl': 'https://checkout-dev.payintelli.com/en/checkout-sdk-page?checkoutId=chk_iframe_1',
+        }
+
+    monkeypatch.setattr(payments, 'payintelli_request', create_checkout)
 
     cfg = {
         'mode': 'test',
         'client_id': '100003',
+        'checkout_provider': provider,
         'environment': 'development',
         'api_base_url': 'https://checkout-api-dev.payintelli.com',
         'webhook_url': 'https://api.example.invalid/webhooks/payintelli',

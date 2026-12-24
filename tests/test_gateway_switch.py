@@ -132,3 +132,73 @@ def test_resolve_provider_respects_monkeypatched_enabled(monkeypatch):
     with pytest.raises(ApiError) as err:
         payments.resolve_provider('payintelli')
     assert err.value.status == 503
+
+
+def test_payintelli_checkout_preserves_sdk_checkout_url(monkeypatch):
+    from contextlib import contextmanager
+
+    order = {
+        'id': str(uuid.uuid4()),
+        'user_id': STUDENT['id'],
+        'course_id': str(uuid.uuid4()),
+        'course_title': 'Applied AI',
+        'buyer_email': 'student@example.invalid',
+        'buyer_name': 'Student',
+        'marked_price_paise': 11800,
+        'discount_bps': 0,
+        'discount_paise': 0,
+        'total_paise': 11800,
+        'mode': 'test',
+        'status': 'pending',
+        'provider_order_id': None,
+        'provider_payment_id': None,
+        'fee_installment_id': None,
+        'fee_account_id': None,
+        'created_at': NOW,
+        'expires_at': NOW + datetime.timedelta(hours=1),
+        'server_now': NOW,
+    }
+
+    class _Cur:
+        def __init__(self):
+            self._one = None
+
+        def execute(self, sql, params=()):
+            q = ' '.join(sql.split())
+            if 'FROM payment_orders WHERE id=%s FOR UPDATE' in q:
+                self._one = dict(order)
+            elif q.startswith('UPDATE payment_orders SET provider_order_id=%s'):
+                order['provider_order_id'] = params[0]
+                self._one = dict(order)
+            elif 'FROM users WHERE id=%s' in q:
+                self._one = {'name': 'Student', 'email': 'student@example.invalid', 'phone': '9999999999', 'address': '', 'postal_code': '560001', 'city': 'Hyd', 'state': 'TS'}
+            elif 'FROM courses WHERE id=%s' in q:
+                self._one = {'slug': 'applied-ai'}
+            else:
+                self._one = None
+
+        def fetchone(self):
+            return self._one
+
+    @contextmanager
+    def _ctx():
+        yield _Cur()
+
+    monkeypatch.setattr(payments, 'get_db_cursor', _ctx)
+    monkeypatch.setattr(payments, 'payintelli_request', lambda *a, **kw: {
+        'checkoutId': 'chk_iframe_1',
+        'transactionId': 'txn_iframe_1',
+        'checkoutUrl': 'https://checkout-dev.payintelli.com/en/checkoutpage?checkoutId=chk_iframe_1',
+        'sdkCheckoutUrl': 'https://checkout-dev.payintelli.com/en/checkout-sdk-page?checkoutId=chk_iframe_1',
+    })
+
+    cfg = {
+        'mode': 'test',
+        'client_id': '100003',
+        'environment': 'development',
+        'api_base_url': 'https://checkout-api-dev.payintelli.com',
+        'webhook_url': 'https://api.example.invalid/webhooks/payintelli',
+    }
+    res = payments._payintelli_checkout(order, cfg)
+    assert res['payintelli']['payload']['sdkCheckoutUrl'] == 'https://checkout-dev.payintelli.com/en/checkout-sdk-page?checkoutId=chk_iframe_1'
+    assert res['payintelli']['payload']['checkout_url'] == 'https://checkout-dev.payintelli.com/en/checkoutpage?checkoutId=chk_iframe_1'

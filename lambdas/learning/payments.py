@@ -679,8 +679,12 @@ def _payintelli_checkout(row, config):
         updated = cur.fetchone()
     if session.get('nttData'):
         sdk_payload = {'gateway': 'atom', 'nttData': session['nttData']}
-    elif session.get('checkoutUrl') or session.get('sdkCheckoutUrl'):
-        sdk_payload = {'checkout_url': session.get('sdkCheckoutUrl') or session.get('checkoutUrl')}
+    elif session.get('sdkCheckoutUrl') or session.get('checkoutUrl'):
+        sdk_checkout_url = session.get('sdkCheckoutUrl')
+        checkout_url = session.get('checkoutUrl') or sdk_checkout_url
+        sdk_payload = {'checkout_url': checkout_url}
+        if sdk_checkout_url:
+            sdk_payload['sdkCheckoutUrl'] = sdk_checkout_url
     else:
         raise ApiError(502, 'PayIntelli session did not include modal or redirect parameters')
     return {

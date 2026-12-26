@@ -491,7 +491,12 @@ def create(actor, body, as_admin=False):
             raise ApiError(409, 'Request ID was used for another order')
         if not row:
             title_filter = "AND course_title LIKE 'Programme+ · %%'" if product_type == 'programme_plus' else "AND course_title NOT LIKE 'Programme+ · %%'"
-            cur.execute("SELECT * FROM payment_orders WHERE user_id=%s AND course_id=%s AND mode=%s AND created_at>=%s AND status='pending' AND expires_at>now() " + title_filter + " ORDER BY created_at DESC LIMIT 1", (buyer['id'], cid, config['mode'], gst_effective_at()))
+            provider_filter = (
+                "AND (provider_order_id IS NULL OR LEFT(provider_order_id, 6)='order_')"
+                if selected_provider == 'razorpay'
+                else "AND (provider_order_id IS NULL OR LEFT(provider_order_id, 6)<>'order_')"
+            )
+            cur.execute("SELECT * FROM payment_orders WHERE user_id=%s AND course_id=%s AND mode=%s AND created_at>=%s AND status='pending' AND expires_at>now() " + title_filter + " " + provider_filter + " ORDER BY created_at DESC LIMIT 1", (buyer['id'], cid, config['mode'], gst_effective_at()))
             row = cur.fetchone()
         if not row:
             cur.execute("SELECT * FROM courses WHERE id=%s AND archived=false AND status='published' FOR SHARE", (cid,))

@@ -969,7 +969,8 @@ def pay_link(actor, aid, body):
 
     if not payments.enabled():
         raise ApiError(503, "Online checkout is currently disabled")
-    config = payments.credentials()
+    config = payments.active_credentials()
+    active = payments.active_provider()
     with get_db_cursor() as cur:
         mark = mutation(cur, actor, "fee.pay-link:" + identifier(aid), body)
         if mark[2] is not None:
@@ -1006,6 +1007,9 @@ def pay_link(actor, aid, body):
                 (aid,),
             )
             pending = cur.fetchone()
+            pending_provider = payments._order_provider(pending) if pending else None
+            if pending and pending_provider and active and pending_provider != active:
+                pending = None
             if pending and int(pending["total_paise"]) != amount:
                 raise ApiError(
                     409,

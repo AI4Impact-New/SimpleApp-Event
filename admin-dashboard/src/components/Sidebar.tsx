@@ -18,6 +18,7 @@ import {
   X,
   Sparkles,
   UserPlus,
+  SlidersHorizontal,
 } from "lucide-react";
 const groups = [
   {
@@ -69,6 +70,11 @@ const groups = [
         href: "/dashboard/operations",
         label: "Launch readiness",
         icon: BarChart3,
+      },
+      {
+        href: "/dashboard/checkout-administration",
+        label: "Checkout administration",
+        icon: SlidersHorizontal,
       },
     ],
   },

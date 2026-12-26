@@ -132,3 +132,162 @@ def test_resolve_provider_respects_monkeypatched_enabled(monkeypatch):
     with pytest.raises(ApiError) as err:
         payments.resolve_provider('payintelli')
     assert err.value.status == 503
+
+
+def test_create_scopes_pending_order_reuse_by_gateway(monkeypatch):
+    from contextlib import contextmanager
+
+    cid = str(uuid.uuid4())
+    rid = str(uuid.uuid4())
+    course = {
+        'id': cid,
+        'title': 'Applied AI',
+        'marked_price_paise': 10000,
+        'discount_bps': 0,
+        'status': 'published',
+        'archived': False,
+    }
+    captured_queries = []
+
+    class _Cur:
+        def __init__(self, steps):
+            self.steps = list(steps)
+            self._last = None
+
+        def execute(self, sql, params=()):
+            captured_queries.append((' '.join(sql.split()), params))
+            self._last = self.steps.pop(0) if self.steps else None
+
+        def fetchone(self):
+            return self._last
+
+    def fake_row(provider_order_id=None):
+        return {
+            'id': str(uuid.uuid4()),
+            'request_id': rid,
+            'user_id': STUDENT['id'],
+            'course_id': cid,
+            'course_title': 'Applied AI',
+            'buyer_name': 'Student',
+            'buyer_email': STUDENT['email'],
+            'marked_price_paise': 11800,
+            'discount_bps': 0,
+            'discount_paise': 0,
+            'total_paise': 11800,
+            'mode': 'live',
+            'status': 'pending',
+            'provider_order_id': provider_order_id,
+            'provider_payment_id': None,
+            'fee_account_id': None,
+            'fee_installment_id': None,
+            'created_at': NOW,
+            'expires_at': NOW + datetime.timedelta(days=7),
+        }
+
+    steps = [
+        {'id': STUDENT['id'], 'name': 'Student', 'email': STUDENT['email']},
+        None,  # pg_advisory_xact_lock
+        None,  # request_id lookup
+        None,  # pending lookup (Razorpay order_... filtered out in SQL!)
+        course,
+        None,  # course_registrations
+        fake_row(None),  # INSERT RETURNING *
+    ]
+    cur = _Cur(steps)
+
+    @contextmanager
+    def _ctx():
+        yield cur
+
+    monkeypatch.setattr(payments, 'get_db_cursor', _ctx)
+    monkeypatch.setattr(payments, 'execute_query', lambda *a, **k: None)
+    monkeypatch.setattr(payments, 'available_providers', lambda: ['payintelli'])
+    monkeypatch.setattr(payments, 'payintelli_credentials', lambda: {'mode': 'live', 'api_key': 'pi', 'client_id': '100003'})
+
+    out = payments.create(STUDENT, {'course_id': cid, 'request_id': rid})
+    assert out['provider'] == 'payintelli'
+    assert out['available_providers'] == ['payintelli']
+    pending_sql = next(q for q, _ in captured_queries if 'FROM payment_orders WHERE user_id=%s AND course_id=%s' in q)
+    assert "LEFT(provider_order_id, 6)<>'order_'" in pending_sql
+
+    # When Razorpay is active, pending SQL must exclude PayIntelli-initiated orders too.
+    captured_queries.clear()
+    cur_rzp = _Cur([
+        {'id': STUDENT['id'], 'name': 'Student', 'email': STUDENT['email']},
+        None,
+        None,
+        None,
+        course,
+        None,
+        fake_row(None),
+    ])
+    monkeypatch.setattr(payments, 'get_db_cursor', lambda: contextmanager(lambda: (yield cur_rzp))())
+    monkeypatch.setattr(payments, 'available_providers', lambda: ['razorpay'])
+    monkeypatch.setattr(payments, 'credentials', lambda: {'mode': 'live', 'key_id': 'rzp_live_1', 'key_secret': 'sec'})
+    monkeypatch.setattr(payments, 'checkout', lambda actor, oid, **kw: payments.response(fake_row('order_new1'), 'razorpay'))
+
+    out_rzp = payments.create(STUDENT, {'course_id': cid, 'request_id': rid})
+    assert out_rzp['provider'] == 'razorpay'
+    pending_sql_rzp = next(q for q, _ in captured_queries if 'FROM payment_orders WHERE user_id=%s AND course_id=%s' in q)
+    assert "LEFT(provider_order_id, 6)='order_'" in pending_sql_rzp
+
+
+def test_pay_link_ignores_pending_order_from_other_gateway(monkeypatch):
+    from contextlib import contextmanager
+    from learning import fee_ledger
+
+    aid = str(uuid.uuid4())
+    cid = str(uuid.uuid4())
+    rid = str(uuid.uuid4())
+    old_rzp_order_id = str(uuid.uuid4())
+    checked_out = []
+
+    class _Cur:
+        def __init__(self):
+            self.inserted_oid = None
+            self.steps = [
+                None,  # mutation SELECT
+                {'id': aid, 'user_id': STUDENT['id'], 'course_id': cid, 'course_title': 'Applied AI', 'mode': 'live', 'name': 'Student', 'email': STUDENT['email']},  # own
+                [{'kind': 'payment', 'amount': 0}],  # _row totals fallback if needed
+            ]
+            self._mode = 'queue'
+            self._one = None
+
+        def execute(self, sql, params=()):
+            q = ' '.join(sql.split())
+            if q.startswith('SELECT request_id,response FROM'):
+                self._one = None
+            elif q.startswith('SELECT a.*,coalesce'):
+                self._one = {'id': aid, 'user_id': STUDENT['id'], 'course_id': cid, 'course_title': 'Applied AI', 'mode': 'live', 'name': 'Student', 'email': STUDENT['email']}
+            elif q.startswith('SELECT * FROM payment_orders WHERE fee_account_id=%s'):
+                self._one = {'id': old_rzp_order_id, 'total_paise': 3000, 'provider_order_id': 'order_oldrzp', 'provider_payment_id': None}
+            elif q.startswith('INSERT INTO payment_orders'):
+                self.inserted_oid = params[0]
+                self._one = None
+            else:
+                self._one = None
+
+        def fetchone(self):
+            return self._one
+
+    cur = _Cur()
+
+    @contextmanager
+    def _ctx():
+        yield cur
+
+    monkeypatch.setattr(fee_ledger, 'get_db_cursor', _ctx)
+    monkeypatch.setattr(fee_ledger, 'mutation', lambda *a: (rid, False, None))
+    monkeypatch.setattr(fee_ledger, '_row', lambda *a: {'outstanding_paise': 9000, 'next_due': {'id': str(uuid.uuid4()), 'amount_paise': 3000}})
+    monkeypatch.setattr(fee_ledger, 'audit', lambda *a: None)
+    monkeypatch.setattr(fee_ledger, 'remember', lambda *a: None)
+    monkeypatch.setattr(payments, 'enabled', lambda: True)
+    monkeypatch.setattr(payments, 'active_provider', lambda: 'payintelli')
+    monkeypatch.setattr(payments, 'active_credentials', lambda: {'mode': 'live', 'api_key': 'pi', 'client_id': '100003'})
+    monkeypatch.setattr(payments, 'checkout', lambda actor, oid, as_admin=False: checked_out.append(oid) or {'id': oid, 'provider': 'payintelli'})
+
+    res = fee_ledger.pay_link(ADMIN, aid, {'request_id': rid})
+    assert cur.inserted_oid is not None
+    assert cur.inserted_oid != old_rzp_order_id
+    assert checked_out == [cur.inserted_oid]
+    assert res['provider'] == 'payintelli'

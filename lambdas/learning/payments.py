@@ -357,30 +357,40 @@ def payintelli_request(method, path, data=None, config=None, headers=None, base_
         data=json.dumps(data).encode() if data is not None else None,
         headers=req_headers,
     )
-    try:
-        with urlopen(req, timeout=10) as resp:
-            parsed = json.load(resp)
-            if isinstance(parsed, dict) and isinstance(parsed.get('data'), dict):
-                return parsed['data']
-            return parsed
-    except HTTPError as exc:
-        if surface_client_errors:
-            if exc.code in (401, 403):
-                raise ApiError(502, 'PayIntelli payment API credentials do not allow refunds; check payment API key configuration') from None
-            if exc.code in (400, 404, 409, 422):
-                try:
-                    err_body = json.loads(exc.read().decode('utf-8'))
-                    msg = str((err_body or {}).get('message') or (err_body or {}).get('detail') or '').strip()
-                    if msg:
-                        raise ApiError(409, msg[:240]) from None
-                except (ValueError, UnicodeDecodeError, AttributeError):
-                    pass
-        # Never log provider bodies, credentials or buyer details.
-        logger.warning('PayIntelli %s %s returned HTTP %s', method, path, exc.code)
-        raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
-    except (URLError, TimeoutError, ValueError) as exc:
-        logger.warning('PayIntelli %s %s failed: %s', method, path, type(exc).__name__)
-        raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
+    max_attempts = 2 if (method == 'GET' or path == '/en/api/v1/checkout/create') else 1
+    for attempt in range(max_attempts):
+        try:
+            with urlopen(req, timeout=10) as resp:
+                parsed = json.load(resp)
+                if isinstance(parsed, dict) and isinstance(parsed.get('data'), dict):
+                    return parsed['data']
+                return parsed
+        except HTTPError as exc:
+            if attempt + 1 < max_attempts and exc.code in (502, 503, 504):
+                logger.warning('PayIntelli %s %s returned HTTP %s; retrying once', method, path, exc.code)
+                time.sleep(0.4)
+                continue
+            if surface_client_errors:
+                if exc.code in (401, 403):
+                    raise ApiError(502, 'PayIntelli payment API credentials do not allow refunds; check payment API key configuration') from None
+                if exc.code in (400, 404, 409, 422):
+                    try:
+                        err_body = json.loads(exc.read().decode('utf-8'))
+                        msg = str((err_body or {}).get('message') or (err_body or {}).get('detail') or '').strip()
+                        if msg:
+                            raise ApiError(409, msg[:240]) from None
+                    except (ValueError, UnicodeDecodeError, AttributeError):
+                        pass
+            # Never log provider bodies, credentials or buyer details.
+            logger.warning('PayIntelli %s %s returned HTTP %s', method, path, exc.code)
+            raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
+        except (URLError, TimeoutError, ValueError) as exc:
+            if attempt + 1 < max_attempts and isinstance(exc, (URLError, TimeoutError)):
+                logger.warning('PayIntelli %s %s failed (%s); retrying once', method, path, type(exc).__name__)
+                time.sleep(0.4)
+                continue
+            logger.warning('PayIntelli %s %s failed: %s', method, path, type(exc).__name__)
+            raise ApiError(502, 'Payment provider is temporarily unavailable; check your order before retrying') from None
 
 
 PROGRAMME_PLUS_PREFIX = 'Programme+ · '
@@ -491,7 +501,12 @@ def create(actor, body, as_admin=False):
             raise ApiError(409, 'Request ID was used for another order')
         if not row:
             title_filter = "AND course_title LIKE 'Programme+ · %%'" if product_type == 'programme_plus' else "AND course_title NOT LIKE 'Programme+ · %%'"
-            cur.execute("SELECT * FROM payment_orders WHERE user_id=%s AND course_id=%s AND mode=%s AND created_at>=%s AND status='pending' AND expires_at>now() " + title_filter + " ORDER BY created_at DESC LIMIT 1", (buyer['id'], cid, config['mode'], gst_effective_at()))
+            provider_filter = (
+                "AND (provider_order_id IS NULL OR LEFT(provider_order_id, 6)='order_')"
+                if selected_provider == 'razorpay'
+                else "AND (provider_order_id IS NULL OR LEFT(provider_order_id, 6)<>'order_')"
+            )
+            cur.execute("SELECT * FROM payment_orders WHERE user_id=%s AND course_id=%s AND mode=%s AND created_at>=%s AND status='pending' AND expires_at>now() " + title_filter + " " + provider_filter + " ORDER BY created_at DESC LIMIT 1", (buyer['id'], cid, config['mode'], gst_effective_at()))
             row = cur.fetchone()
         if not row:
             cur.execute("SELECT * FROM courses WHERE id=%s AND archived=false AND status='published' FOR SHARE", (cid,))
@@ -639,9 +654,14 @@ def _build_payintelli_create_payload(row, buyer_user, config, course_slug=None, 
 def _payintelli_checkout(row, config):
     existing_ref = str(row.get('provider_order_id') or '')
     if existing_ref and not existing_ref.startswith('order_'):
-        settled = _reconcile_payintelli_order(row, existing_ref, config)
-        if settled and settled.get('status') != 'pending':
-            return settled
+        try:
+            settled = _reconcile_payintelli_order(row, existing_ref, config)
+            if settled and settled.get('status') != 'pending':
+                return settled
+        except ApiError as exc:
+            if exc.status < 500:
+                raise
+            logger.warning('PayIntelli status pre-check failed for order %s (HTTP %s); creating fresh session', row.get('id'), exc.status)
     with get_db_cursor() as cur:
         cur.execute('SELECT *,now() AS server_now FROM payment_orders WHERE id=%s FOR UPDATE', (row['id'],))
         locked = cur.fetchone()
@@ -956,16 +976,40 @@ def _refund_payintelli_order(cur, row, oid, rid, reason, total_paise, current_re
     if reason:
         refund_payload['reason'] = reason
 
-    refund_resp = payintelli_request(
-        'POST',
-        '/en/api/v1/payments/refunds',
-        refund_payload,
-        config=pi_config,
-        headers={'pi-correlation-id': rid},
-        base_url=_payintelli_payment_base_url(pi_config),
-        api_key=_payintelli_payment_api_key(pi_config),
-        surface_client_errors=True,
-    ) or {}
+    def _send_payintelli_refund(payload):
+        return payintelli_request(
+            'POST',
+            '/en/api/v1/payments/refunds',
+            payload,
+            config=pi_config,
+            headers={'pi-correlation-id': rid},
+            base_url=_payintelli_payment_base_url(pi_config),
+            api_key=_payintelli_payment_api_key(pi_config),
+            surface_client_errors=True,
+        ) or {}
+
+    try:
+        refund_resp = _send_payintelli_refund(refund_payload)
+    except ApiError as exc:
+        if (
+            exc.status == 409
+            and 'not found' in str(exc).lower()
+            and 'sessionId' in refund_payload
+            and re.fullmatch(r'[1-9]\d{0,18}', prov_pay)
+            and prov_pay != prov_order
+        ):
+            alt_payload = {'transactionId': prov_pay}
+            if reason:
+                alt_payload['reason'] = reason
+            refund_resp = _send_payintelli_refund(alt_payload)
+        elif exc.status == 409 and 'not found' in str(exc).lower():
+            ref = prov_order or prov_pay
+            raise ApiError(
+                409,
+                f'PayIntelli could not find payment session {ref}. Verify PAYINTELLI_PAYMENT_BASE_URL matches the environment where this order was created.',
+            ) from None
+        else:
+            raise
     refund_status = str(refund_resp.get('status') or '').strip().upper()
     if refund_status == 'FAILED':
         failure_code = str(refund_resp.get('failureCode') or '').strip()

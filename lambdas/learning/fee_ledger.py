@@ -203,18 +203,13 @@ def report(actor, query):
         raise ApiError(400, "Invalid payment gateway filter")
     provider_filter = "payintelli" if raw_provider == "ntt" else ("" if raw_provider == "all" else raw_provider)
     raw_mode = query.get("mode")
-    if not raw_mode and provider_filter:
-        from learning import payments
-        if provider_filter == "payintelli" and payments.payintelli_enabled():
-            m = payments.payintelli_credentials()["mode"]
-        elif provider_filter == "razorpay" and payments.razorpay_enabled():
-            m = payments._razorpay_credentials()["mode"]
-        else:
-            m = mode(raw_mode)
-    else:
-        m = mode(raw_mode)
-    params = [m, asof]
-    where = ["a.mode=%s", "a.billed_on<=%s"]
+    filter_mode = mode(raw_mode) if raw_mode else None
+    m = filter_mode or mode(None)
+    params = [asof]
+    where = ["a.billed_on<=%s"]
+    if filter_mode:
+        where.insert(0, "a.mode=%s")
+        params.insert(0, filter_mode)
     if provider_filter == "payintelli":
         where.append(
             "EXISTS (SELECT 1 FROM payment_orders po WHERE (po.fee_account_id=a.id OR po.id=a.source_order_id)"
@@ -331,9 +326,16 @@ def report(actor, query):
             "failed",
         ):
             raise ApiError(400, "Invalid status filter")
+        fail_where = ["f.status='failed'", "f.attempted_at>=%s", "f.attempted_at<%s"]
+        fail_params = [cutoff(asof) - timedelta(days=30), cutoff(asof)]
+        if filter_mode:
+            fail_where.append("p.mode=%s")
+            fail_params.append(filter_mode)
         cur.execute(
-            """SELECT p.fee_account_id,count(*) AS n FROM fee_payment_attempts f JOIN payment_orders p ON p.id=f.payment_order_id WHERE f.status='failed' AND f.attempted_at>=%s AND f.attempted_at<%s AND p.mode=%s GROUP BY p.fee_account_id""",
-            (cutoff(asof) - timedelta(days=30), cutoff(asof), m),
+            "SELECT p.fee_account_id,count(*) AS n FROM fee_payment_attempts f JOIN payment_orders p ON p.id=f.payment_order_id WHERE "
+            + " AND ".join(fail_where)
+            + " GROUP BY p.fee_account_id",
+            fail_params,
         )
         failed = {str(x["fee_account_id"]): x["n"] for x in cur.fetchall()}
         for r in rows:
@@ -353,7 +355,6 @@ def report(actor, query):
         elif status != "all":
             rows = [r for r in rows if r["status"] == status]
         attempt_where = [
-            "p.mode=%s",
             "f.status='failed'",
             "f.attempted_at>=%s",
             "f.attempted_at<%s",
@@ -366,7 +367,10 @@ def report(actor, query):
             attempt_where.append(
                 "(coalesce(p.provider_order_id,'') LIKE 'order_%%' OR coalesce(f.provider_payment_id,'') LIKE 'pay_%%')"
             )
-        attempt_params = [m, cutoff(asof) - timedelta(days=30), cutoff(asof)]
+        attempt_params = [cutoff(asof) - timedelta(days=30), cutoff(asof)]
+        if filter_mode:
+            attempt_where.insert(0, "p.mode=%s")
+            attempt_params.insert(0, filter_mode)
         for field, column in [
             ("course_id", "p.course_id"),
             ("trainer_id", "fb.trainer_id"),
@@ -410,10 +414,16 @@ def report(actor, query):
                 )
             )
         )
-        cur.execute(
-            """SELECT count(*) AS n FROM payment_orders WHERE mode=%s AND status='pending' AND expires_at<%s AND expires_at>=%s""",
-            (m, cutoff(asof), cutoff(asof) - timedelta(days=30)),
-        )
+        if filter_mode:
+            cur.execute(
+                """SELECT count(*) AS n FROM payment_orders WHERE mode=%s AND status='pending' AND expires_at<%s AND expires_at>=%s""",
+                (filter_mode, cutoff(asof), cutoff(asof) - timedelta(days=30)),
+            )
+        else:
+            cur.execute(
+                """SELECT count(*) AS n FROM payment_orders WHERE status='pending' AND expires_at<%s AND expires_at>=%s""",
+                (cutoff(asof), cutoff(asof) - timedelta(days=30)),
+            )
         expired = cur.fetchone()["n"]
         cur.execute("SELECT id,title FROM courses WHERE archived=false ORDER BY title")
         courses = cur.fetchall()
@@ -969,7 +979,8 @@ def pay_link(actor, aid, body):
 
     if not payments.enabled():
         raise ApiError(503, "Online checkout is currently disabled")
-    config = payments.credentials()
+    config = payments.active_credentials()
+    active = payments.active_provider()
     with get_db_cursor() as cur:
         mark = mutation(cur, actor, "fee.pay-link:" + identifier(aid), body)
         if mark[2] is not None:
@@ -1006,6 +1017,9 @@ def pay_link(actor, aid, body):
                 (aid,),
             )
             pending = cur.fetchone()
+            pending_provider = payments._order_provider(pending) if pending else None
+            if pending and pending_provider and active and pending_provider != active:
+                pending = None
             if pending and int(pending["total_paise"]) != amount:
                 raise ApiError(
                     409,

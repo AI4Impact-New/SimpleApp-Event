@@ -380,3 +380,154 @@ def test_fee_ledger_refunded_paise_ntt_capture_label_and_dedup(monkeypatch):
     with pytest.raises(ApiError) as bad_provider:
         fee_ledger.report(ADMIN, {'provider': 'stripe'})
     assert bad_provider.value.status == 400
+
+
+def test_fee_ledger_report_omits_mode_filter_when_unspecified(monkeypatch):
+    from learning import fee_ledger
+
+    seen_sql = []
+
+    class _ReportCur:
+        def __init__(self):
+            self._one = {'n': 0}
+            self._all = []
+
+        def execute(self, sql, params=()):
+            q = ' '.join(sql.split())
+            seen_sql.append((q, params))
+            self._all = []
+            self._one = {'n': 0}
+
+        def fetchall(self):
+            return list(self._all)
+
+        def fetchone(self):
+            return dict(self._one)
+
+    @contextmanager
+    def _ctx():
+        yield _ReportCur()
+
+    monkeypatch.setattr(fee_ledger, 'get_db_cursor', _ctx)
+    monkeypatch.setattr(fee_ledger, 'mode', lambda value=None: value or 'live')
+
+    # Unfiltered (All gateways, no mode param) must query across both test and live modes
+    res_all = fee_ledger.report(ADMIN, {})
+    assert res_all['mode'] == 'live'
+    acct_sql_all = next(q for q, _ in seen_sql if 'FROM fee_accounts a JOIN users u' in q)
+    assert 'a.mode=%s' not in acct_sql_all
+    expired_sql_all = next(q for q, _ in seen_sql if "status='pending' AND expires_at<" in q)
+    assert 'mode=%s' not in expired_sql_all
+
+    # Explicit ?mode=test must still filter strictly by mode
+    seen_sql.clear()
+    res_test = fee_ledger.report(ADMIN, {'mode': 'test'})
+    assert res_test['mode'] == 'test'
+    acct_sql_test = next(q for q, _ in seen_sql if 'FROM fee_accounts a JOIN users u' in q)
+    assert 'a.mode=%s' in acct_sql_test
+
+
+def test_payintelli_request_retries_transient_503_and_checkout_ignores_status_502(monkeypatch):
+    attempts = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({'data': {'checkoutId': 'chk_ok', 'checkoutUrl': 'https://pay.example/chk_ok'}}).encode()
+
+    def fake_urlopen(req, timeout=10):
+        attempts.append(req.full_url)
+        if len(attempts) == 1:
+            raise HTTPError(req.full_url, 503, 'Service Unavailable', hdrs={}, fp=io.BytesIO(b'{}'))
+        return _Resp()
+
+    monkeypatch.setattr(payments, 'urlopen', fake_urlopen)
+    monkeypatch.setattr(payments.time, 'sleep', lambda _s: None)
+    cfg = {'mode': 'test', 'api_base_url': 'https://checkout-api-dev.payintelli.com', 'api_key': 'k', 'client_id': '100003', 'environment': 'development', 'webhook_url': 'https://api.example/webhooks/payintelli'}
+    data = payments.payintelli_request('POST', '/en/api/v1/checkout/create', {'a': 1}, config=cfg)
+    assert data['checkoutId'] == 'chk_ok'
+    assert len(attempts) == 2
+
+    # If status pre-check hits 502, _payintelli_checkout logs warning and creates a fresh session instead of crashing
+    order = _sample_order(provider_order_id='chk_old', provider_payment_id=None, mode='test', status='pending', expires_at=NOW + datetime.timedelta(hours=1), server_now=NOW)
+
+    class _Cur:
+        def __init__(self):
+            self._one = None
+
+        def execute(self, sql, params=()):
+            q = ' '.join(sql.split())
+            if 'FROM payment_orders WHERE id=%s FOR UPDATE' in q:
+                self._one = dict(order)
+            elif q.startswith('UPDATE payment_orders SET provider_order_id=%s'):
+                order['provider_order_id'] = params[0]
+                self._one = dict(order)
+            elif 'FROM users WHERE id=%s' in q:
+                self._one = {'name': 'QA', 'email': 'student@example.invalid', 'phone': '9999999999', 'address': 'Hyd', 'postal_code': '500001', 'city': 'Hyd', 'state': 'TS'}
+            elif 'FROM courses WHERE id=%s' in q:
+                self._one = {'slug': 'applied-ai'}
+            else:
+                self._one = None
+
+        def fetchone(self):
+            return self._one
+
+    @contextmanager
+    def _ctx():
+        yield _Cur()
+
+    monkeypatch.setattr(payments, 'get_db_cursor', _ctx)
+    monkeypatch.setattr(payments, '_reconcile_payintelli_order', lambda *a: (_ for _ in ()).throw(ApiError(502, 'temporary')))
+    monkeypatch.setattr(payments, 'payintelli_request', lambda *a, **kw: {'checkoutId': 'chk_fresh', 'checkoutUrl': 'https://pay.example/chk_fresh'})
+    res = payments._payintelli_checkout(order, cfg)
+    assert res['payintelli']['checkoutId'] == 'chk_fresh'
+
+
+def test_payintelli_refund_falls_back_to_txn_id_and_explains_missing_session(monkeypatch):
+    monkeypatch.setattr(payments, 'payintelli_enabled', lambda: True)
+    monkeypatch.setattr(payments, 'payintelli_credentials', lambda: {
+        'mode': 'live',
+        'api_base_url': 'https://checkout-api-dev.payintelli.com',
+        'payment_api_base_url': 'https://payment-api-dev.payintelli.com',
+        'api_key': 'k',
+        'payment_api_key': 'pk',
+        'client_id': '100003',
+    })
+
+    # 1. Numeric transactionId distinct from sessionId -> retries with transactionId after session not found
+    cur1 = _FakeCursor(
+        _sample_order(provider_order_id='1579361622744735744', provider_payment_id='1579362307477446656'),
+        registrations={(UID, CID): 'registered'},
+    )
+    _patch_db(monkeypatch, cur1)
+    sent_payloads = []
+
+    def fake_req_fallback(method, path, payload, **kw):
+        sent_payloads.append(dict(payload))
+        if 'sessionId' in payload:
+            raise ApiError(409, 'Payment session not found')
+        return {'status': 'SUCCEEDED'}
+
+    monkeypatch.setattr(payments, 'payintelli_request', fake_req_fallback)
+    res = payments.refund(ADMIN, OID, {'request_id': str(uuid.uuid4())})
+    assert res['status'] == 'refunded'
+    assert sent_payloads == [{'sessionId': '1579361622744735744'}, {'transactionId': '1579362307477446656'}]
+
+    # 2. Synthetic pi_<sessionId> (no separate transactionId) -> clear actionable hint
+    cur2 = _FakeCursor(_sample_order(provider_order_id='1579361622744735744', provider_payment_id='pi_1579361622744735744'))
+    _patch_db(monkeypatch, cur2)
+
+    def fake_req_missing(method, path, payload, **kw):
+        raise ApiError(409, 'Payment session not found')
+
+    monkeypatch.setattr(payments, 'payintelli_request', fake_req_missing)
+    with pytest.raises(ApiError) as err:
+        payments.refund(ADMIN, OID, {'request_id': str(uuid.uuid4())})
+    assert err.value.status == 409
+    assert '1579361622744735744' in str(err.value)
+    assert 'PAYINTELLI_PAYMENT_BASE_URL' in str(err.value)

@@ -41,7 +41,7 @@ export function ProgrammePlusCheckoutScreen({
   const gatewayQuery = useQuery({
     queryKey: ['billing', 'gateway'],
     queryFn: () => api.getPaymentGateway(),
-    staleTime: 5_000,
+    staleTime: 0,
     retry: 1,
   });
   const createOrder = useCreateProgrammePlusOrder();
@@ -62,6 +62,8 @@ export function ProgrammePlusCheckoutScreen({
   const defaultCourse = enrolledCourses.find((c) => c.registration_status !== 'completed') ?? enrolledCourses[0];
   const course = (selectedCourseId ? enrolledCourses.find((c) => c.id === selectedCourseId) : undefined) ?? defaultCourse;
 
+  const activeGateway = gatewayQuery.data?.active_provider;
+
   const existingOrder = useMemo(() => {
     if (!course) return undefined;
     const matches = (purchases.data ?? []).filter(
@@ -69,12 +71,28 @@ export function ProgrammePlusCheckoutScreen({
     );
     return (
       matches.find((o) => o.status === 'paid' || o.status === 'partially_refunded') ??
-      matches.find((o) => o.status === 'pending' && !isOrderLinkExpired(o))
+      matches.find((o) => {
+        if (o.status !== 'pending' || isOrderLinkExpired(o)) return false;
+        const locked = lockedOrderProvider(o);
+        return !activeGateway || !locked || locked === activeGateway;
+      })
     );
-  }, [course, purchases.data]);
+  }, [course, purchases.data, activeGateway]);
 
-  const order = activeOrder ?? existingOrder ?? null;
-  const gatewayOrder = order ?? (gatewayQuery.data?.available_providers ? { available_providers: gatewayQuery.data.available_providers } : null);
+  const usableActiveOrder =
+    activeOrder &&
+    (activeOrder.status !== 'pending' ||
+      !activeGateway ||
+      !lockedOrderProvider(activeOrder) ||
+      lockedOrderProvider(activeOrder) === activeGateway)
+      ? activeOrder
+      : null;
+  const order = usableActiveOrder ?? existingOrder ?? null;
+  const gatewayOrder =
+    order ??
+    (gatewayQuery.data?.available_providers?.length
+      ? { available_providers: gatewayQuery.data.available_providers }
+      : null);
   const isPaid = order?.status === 'paid' || order?.status === 'partially_refunded';
   const displayPrice = order ? formatPaise(order.total_paise) : PROGRAMME_PLUS_PRICE;
 

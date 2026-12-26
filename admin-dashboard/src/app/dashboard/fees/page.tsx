@@ -2,13 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { Select } from '@/components/ui/Select';
-import {
-  billing,
-  money,
-  Price,
-  Order,
-  PaymentGatewayConfig,
-} from "@/services/billing";
+import { billing, money, Price, Order } from "@/services/billing";
 import { errorMessage } from "@/services/learning";
 import {
   canRefundOrder,
@@ -19,8 +13,6 @@ const input = "rounded-lg border border-gray-300 px-3 py-2 w-full";
 export default function Fees() {
   const [prices, setPrices] = useState<Price[]>([]),
     [orders, setOrders] = useState<Order[]>([]),
-    [gateway, setGateway] = useState<PaymentGatewayConfig | null>(null),
-    [switchingGateway, setSwitchingGateway] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
@@ -30,18 +22,12 @@ export default function Fees() {
     [refundOrder, setRefundOrder] = useState<RefundableOrder | null>(null);
   const retry = useRef<{ signature: string; id: string } | null>(null);
   async function load() {
-    const [p, o, g] = await Promise.all([
+    const [p, o] = await Promise.all([
       billing.adminCatalog(),
       billing.orders(true),
-      billing.gateway().catch(() => null),
     ]);
     setPrices(p);
     setOrders(o);
-    setGateway(
-      g && typeof g === "object" && !Array.isArray(g) && Array.isArray(g.providers)
-        ? g
-        : null,
-    );
     // Payment links need a published course; drafts are listed only for pricing.
     setCourse((v) => v || p.find((x) => x.status !== "draft")?.id || "");
   }
@@ -60,27 +46,6 @@ export default function Fees() {
       setBusy(false);
     }
   }
-  const activeGatewayInfo = gateway?.providers.find(
-    (p) => p.id === gateway.active_provider,
-  );
-  async function switchGateway(provider: "payintelli" | "razorpay") {
-    if (switchingGateway || gateway?.active_provider === provider) return;
-    setError("");
-    setNotice("");
-    setSwitchingGateway(true);
-    try {
-      const updated = await billing.setGateway(provider);
-      setGateway(updated);
-      const label = provider === "payintelli" ? "NTT (PayIntelli)" : "Razorpay";
-      setNotice(
-        `Active payment gateway switched to ${label}. New student checkouts will use ${label}.`,
-      );
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSwitchingGateway(false);
-    }
-  }
   return (
     <div className="space-y-6">
       <header>
@@ -91,76 +56,6 @@ export default function Fees() {
           form. Existing orders keep their original quoted amounts.
         </p>
       </header>
-      {gateway && (
-        <section className="rounded-xl border bg-white p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold">Payment gateway</h2>
-              <p className="text-sm text-gray-600">
-                Choose which payment gateway handles new AI4Impact student and
-                Programme+ checkouts. Existing initiated links keep their original
-                gateway.
-              </p>
-            </div>
-            {activeGatewayInfo ? (
-              <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 border border-emerald-200">
-                Active: {activeGatewayInfo.label}
-              </span>
-            ) : (
-              <span className="inline-flex items-center rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 border border-amber-200">
-                No gateway active
-              </span>
-            )}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Active payment gateway">
-            {gateway.providers.map((p) => {
-              const selected = gateway.active_provider === p.id;
-              const disabled = switchingGateway || !p.enabled || !p.configured;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  disabled={disabled}
-                  onClick={() => void switchGateway(p.id)}
-                  className={`flex items-start justify-between gap-3 rounded-xl border p-4 text-left transition ${
-                    selected
-                      ? "border-primary-600 bg-primary-50/40 ring-2 ring-primary-600/20"
-                      : "border-gray-200 bg-white hover:border-gray-300"
-                  } disabled:cursor-not-allowed disabled:opacity-60`}
-                >
-                  <div>
-                    <span className="font-semibold text-gray-900">
-                      {p.label}
-                    </span>
-                    <p className="mt-1 text-xs text-gray-600">
-                      {!p.enabled
-                        ? "Not enabled in server configuration"
-                        : !p.configured
-                          ? p.error || "Missing server credentials"
-                          : selected
-                            ? "Currently handling new student checkouts"
-                            : `Click to switch new checkouts to ${p.label}`}
-                    </p>
-                  </div>
-                  <span
-                    className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                      selected
-                        ? "border-primary-600 bg-primary-600 text-white"
-                        : "border-gray-300 bg-white"
-                    }`}
-                  >
-                    {selected && (
-                      <span className="h-2 w-2 rounded-full bg-white" />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
       <p className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
         Verified capture grants course access. Historical demo orders do not enrol students.
       </p>

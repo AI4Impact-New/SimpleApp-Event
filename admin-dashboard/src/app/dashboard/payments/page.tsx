@@ -99,7 +99,6 @@ export default function PaymentsLedger() {
     [loading, setLoading] = useState(false),
     [busy, setBusy] = useState(false);
   const [asOf, setAsOf] = useState(indiaToday),
-    [mode, setMode] = useState(""),
     [provider, setProvider] = useState(""),
     [search, setSearch] = useState(""),
     [course, setCourse] = useState(""),
@@ -127,7 +126,6 @@ export default function PaymentsLedger() {
   const query = useMemo(() => {
     const q = new URLSearchParams({ as_of: asOf, sort, status });
     for (const [k, v] of Object.entries({
-      mode,
       provider,
       search,
       course_id: course,
@@ -137,7 +135,7 @@ export default function PaymentsLedger() {
     }))
       if (v) q.set(k, v);
     return q;
-  }, [asOf, sort, status, mode, provider, search, course, trainer, month, age]);
+  }, [asOf, sort, status, provider, search, course, trainer, month, age]);
   const seq = useRef(0);
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -342,18 +340,6 @@ export default function PaymentsLedger() {
             <option value="">All gateways</option>
             <option value="payintelli">NTT</option>
             <option value="razorpay">Razorpay</option>
-          </Select>
-          <Select
-            aria-label="Payment mode"
-            className={input}
-            value={mode}
-            onChange={(e) => setMode(e.target.value)}
-          >
-            <option value="">
-              Current mode{report?.mode ? ` (${report.mode})` : ""}
-            </option>
-            <option value="test">Test</option>
-            <option value="live">Live</option>
           </Select>
           <button
             className={button}
@@ -675,6 +661,7 @@ export default function PaymentsLedger() {
                 return (
                   <Group
                     key={key}
+                    view={view}
                     name={g.name}
                     sub={g.sub}
                     rows={g.rows}
@@ -888,8 +875,8 @@ export default function PaymentsLedger() {
               </label>
             </div>
             <p className="text-sm text-slate-500">
-              Mode: {report?.mode}. Installments must sum to the discounted fee.
-              Access starts after the first installment is fully cleared.
+              Installments must sum to the discounted fee. Access starts after
+              the first installment is fully cleared.
             </p>
             <PlanEditor plan={plan} setPlan={setPlan} />
             <button className={primary} disabled={busy}>
@@ -981,6 +968,7 @@ function PlanEditor({
   );
 }
 function Group({
+  view,
   name,
   sub,
   rows,
@@ -990,6 +978,7 @@ function Group({
   open,
   sum,
 }: {
+  view: string;
   name: string;
   sub: string;
   rows: FeeAccount[];
@@ -1000,6 +989,7 @@ function Group({
   sum: (k: keyof FeeAccount) => number;
 }) {
   const groupId = useId();
+  const isStudentView = view === "student";
   const next = rows
       .map((r) => r.next_due?.date)
       .filter(Boolean)
@@ -1013,7 +1003,11 @@ function Group({
             className="group flex items-center gap-3 rounded-lg py-1 pr-3 text-left hover:text-primary-800"
             onClick={toggle}
             aria-expanded={expanded}
-            aria-label={`${expanded ? "Hide" : "Show"} students in ${name}`}
+            aria-label={
+              isStudentView
+                ? `${expanded ? "Hide" : "Show"} courses for ${name}`
+                : `${expanded ? "Hide" : "Show"} students in ${name}`
+            }
             aria-controls={rows.map((a) => `${groupId}-${a.id}`).join(" ")}
           >
             <span
@@ -1028,9 +1022,13 @@ function Group({
             <span>
               <strong className="block">{name}</strong>
               <span className="mt-0.5 block text-xs font-medium text-primary-700">
-                {expanded
-                  ? "Hide students"
-                  : `Show ${new Set(rows.map((r) => r.user_id)).size} ${new Set(rows.map((r) => r.user_id)).size === 1 ? "student" : "students"}`}
+                {isStudentView
+                  ? expanded
+                    ? "Hide courses"
+                    : `Show ${rows.length} ${rows.length === 1 ? "course" : "courses"}`
+                  : expanded
+                    ? "Hide students"
+                    : `Show ${new Set(rows.map((r) => r.user_id)).size} ${new Set(rows.map((r) => r.user_id)).size === 1 ? "student" : "students"}`}
               </span>
               <span className="text-xs text-slate-500">{sub}</span>
             </span>
@@ -1079,7 +1077,7 @@ function Group({
         </td>
         <td className="p-3">
           <span className="text-xs text-slate-400">
-            {expanded ? "Students below" : ""}
+            {expanded ? (isStudentView ? "Courses below" : "Students below") : ""}
           </span>
         </td>
       </tr>
@@ -1094,12 +1092,22 @@ function Group({
             <button
               type="button"
               onClick={() => open(a)}
-              aria-label={`View payment trail for ${a.name}`}
+              aria-label={
+                isStudentView
+                  ? `View payment trail for ${a.name} ${a.course_title}`
+                  : `View payment trail for ${a.name}`
+              }
               className="text-left font-semibold text-primary-700 hover:underline"
             >
-              {a.name}
+              {isStudentView ? a.course_title : a.name}
             </button>
-            <p className="text-xs text-slate-500">{a.email}</p>
+            <p className="text-xs text-slate-500">
+              {isStudentView
+                ? a.batch_code
+                  ? `${a.batch_code} · ${a.trainer_name || "Trainer unassigned"}`
+                  : "No batch assigned"
+                : a.email}
+            </p>
           </td>
           <td className="p-3 text-xs">
             {a.installments.length}{" "}
@@ -1173,7 +1181,7 @@ function FeePanel({
       <header>
         <h3 className="text-xl font-bold">{d.name}</h3>
         <p className="text-sm text-slate-500">
-          {d.email} · {d.course_title} · {d.mode.toUpperCase()}
+          {d.email} · {d.course_title}
         </p>
       </header>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">

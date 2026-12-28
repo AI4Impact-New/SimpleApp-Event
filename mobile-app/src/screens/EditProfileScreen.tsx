@@ -19,6 +19,7 @@ import { colors, spacing, borderRadius } from '@/theme/colors';
 import { authService, StoredUserData } from '@/services/auth';
 import { api } from '@/services/api';
 import { apiErrorMessage } from '@/services/apiErrors';
+import { normalizePhoneForPayIntelli, PAYINTELLI_PHONE_PATTERN } from '@/components/PayIntelliDetailsModal';
 
 type UserType = 'student' | 'professional';
 
@@ -39,6 +40,7 @@ export function EditProfileScreen({ onBack, onSaved }: EditProfileScreenProps) {
   const savedRef = useRef(false);
 
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [userType, setUserType] = useState<UserType | null>(null);
   const [university, setUniversity] = useState('');
   const [course, setCourse] = useState('');
@@ -59,6 +61,7 @@ export function EditProfileScreen({ onBack, onSaved }: EditProfileScreenProps) {
         if (!mounted) return;
         const values = {
           name: profile.name ?? '',
+          phone: profile.phone ?? '',
           userType: (profile.user_type ?? null) as UserType | null,
           university: profile.university ?? '',
           course: profile.course ?? '',
@@ -69,6 +72,7 @@ export function EditProfileScreen({ onBack, onSaved }: EditProfileScreenProps) {
           company: profile.company ?? '',
         };
         setName(values.name);
+        setPhone(values.phone);
         setUserType(values.userType);
         setUniversity(values.university);
         setCourse(values.course);
@@ -92,7 +96,7 @@ export function EditProfileScreen({ onBack, onSaved }: EditProfileScreenProps) {
     };
   }, [reloadKey]);
 
-  const current = JSON.stringify({ name, userType, university, course, yearOfStudy, city, state, designation, company });
+  const current = JSON.stringify({ name, phone, userType, university, course, yearOfStudy, city, state, designation, company });
   const dirty = !loading && !loadError && initialRef.current !== '' && current !== initialRef.current;
 
   // Native stack gestures and confirmed redispatch are handled by the hook.
@@ -124,12 +128,19 @@ export function EditProfileScreen({ onBack, onSaved }: EditProfileScreenProps) {
       }
     }
 
+    const cleanPhone = normalizePhoneForPayIntelli(phone);
+    if (cleanPhone && !PAYINTELLI_PHONE_PATTERN.test(cleanPhone)) {
+      setError('Enter 10–15 digits without spaces (optional leading +), e.g. 9876543210 or +919876543210.');
+      return;
+    }
+
     setSaving(true);
     setError('');
 
     try {
       const payload: Parameters<typeof api.updateMyProfile>[0] = {
         name: name.trim() || undefined,
+        phone: cleanPhone || undefined,
         user_type: userType,
       };
 
@@ -148,6 +159,7 @@ export function EditProfileScreen({ onBack, onSaved }: EditProfileScreenProps) {
       const nextUser: Partial<StoredUserData> = {
         email: updated?.email,
         name: updated?.name,
+        phone: updated?.phone,
         user_type: updated?.user_type,
         university: updated?.university,
         course: updated?.course,
@@ -223,6 +235,19 @@ export function EditProfileScreen({ onBack, onSaved }: EditProfileScreenProps) {
                 style={styles.input}
                 placeholder="Your name"
                 placeholderTextColor={colors.textMuted}
+                editable={!saving}
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Phone number</Text>
+              <TextInput
+                value={phone}
+                onChangeText={setPhone}
+                style={styles.input}
+                placeholder="e.g. 9876543210 or +919876543210"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="phone-pad"
                 editable={!saving}
               />
             </View>

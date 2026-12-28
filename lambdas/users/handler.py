@@ -4,6 +4,7 @@ Users Lambda handler.
 
 import json
 import logging
+import re
 from typing import Any, Dict
 
 from shared.auth import create_error_response, create_response, require_role, require_auth
@@ -106,6 +107,19 @@ def get_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     return create_response(200, payload)
 
 
+def _normalize_and_validate_phone(raw_phone: str | None) -> str | None:
+    if not raw_phone:
+        return None
+    cleaned = re.sub(r"[\s\-()]+", "", raw_phone.strip())
+    if cleaned.startswith("+0"):
+        cleaned = "+" + cleaned[2:].lstrip("0")
+    elif not cleaned.startswith("+"):
+        cleaned = cleaned.lstrip("0")
+    if not re.fullmatch(r"\+?[1-9]\d{9,14}", cleaned):
+        raise ValueError("Phone number must be 10 to 15 digits, optionally starting with +")
+    return cleaned
+
+
 def _optional_trimmed_str(body: Dict[str, Any], key: str, max_len: int | None = None):
     raw = body.get(key)
     if raw is None or isinstance(raw, bool):
@@ -140,7 +154,7 @@ def put_users_me(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
 
     try:
         name = _optional_trimmed_str(body, "name", 255)
-        phone = _optional_trimmed_str(body, "phone", 50)
+        phone = _normalize_and_validate_phone(_optional_trimmed_str(body, "phone", 50))
         user_type = _optional_trimmed_str(body, "user_type", 20)
         if user_type and user_type not in ("student", "professional"):
             return create_error_response(400, "user_type must be 'student' or 'professional'")

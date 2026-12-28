@@ -605,7 +605,7 @@ def _normalize_payintelli_phone(raw_phone, fallback='9999999999'):
         cleaned = '+' + cleaned[2:].lstrip('0')
     elif not cleaned.startswith('+'):
         cleaned = cleaned.lstrip('0')
-    if re.fullmatch(r'\+?[1-9]\d{5,14}', cleaned):
+    if re.fullmatch(r'\+?[1-9]\d{9,14}', cleaned):
         return cleaned
     return fallback
 

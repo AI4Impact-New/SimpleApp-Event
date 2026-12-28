@@ -346,6 +346,7 @@ function AccountPanel(props: WebProfileProps & { name: string }) {
   const fields: { label: string; value?: string | null }[] = [
     { label: 'Full name', value: name },
     { label: 'Email', value: user?.email },
+    { label: 'Phone', value: user?.phone },
     { label: 'Profile type', value: type },
     ...(user?.user_type === 'professional'
       ? [

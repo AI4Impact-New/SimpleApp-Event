@@ -25,7 +25,9 @@ function splitName(fullName?: string | null): { firstName: string; lastName: str
   return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
 }
 
-function normalizePhoneForPayIntelli(rawPhone: string): string {
+export const PAYINTELLI_PHONE_PATTERN = /^\+?[1-9]\d{9,14}$/;
+
+export function normalizePhoneForPayIntelli(rawPhone: string): string {
   let cleaned = rawPhone.trim().replace(/[\s\-()]+/g, '');
   if (cleaned.startsWith('+0')) {
     cleaned = '+' + cleaned.slice(2).replace(/^0+/, '');
@@ -43,7 +45,7 @@ export function hasRequiredPayIntelliDetails(profile?: Partial<MyProfile> | null
   return Boolean(
     firstName &&
       lastName &&
-      /^\+?[1-9]\d{5,14}$/.test(cleanPhone) &&
+      PAYINTELLI_PHONE_PATTERN.test(cleanPhone) &&
       (profile.address ?? '').trim() &&
       (profile.city ?? '').trim() &&
       (profile.state ?? '').trim() &&
@@ -100,8 +102,8 @@ export function PayIntelliDetailsModal({ visible, profile, onClose, onSaved }: P
       setError('Last name is required.');
       return;
     }
-    if (!/^\+?[1-9]\d{5,14}$/.test(cleanPhone)) {
-      setError('Enter 6–15 digits without spaces (optional leading +), e.g. 9876543210 or +919876543210.');
+    if (!PAYINTELLI_PHONE_PATTERN.test(cleanPhone)) {
+      setError('Enter 10–15 digits without spaces (optional leading +), e.g. 9876543210 or +919876543210.');
       return;
     }
     if (!addr) {

@@ -68,3 +68,31 @@ def test_public_catalog_returns_conflict_for_signed_in_identity(monkeypatch):
     monkeypatch.setattr(handler,'list_courses',Mock(side_effect=IdentityConflictError()))
     r=handler.handler({'rawPath':'/courses','httpMethod':'GET'},None)
     assert r['statusCode']==409
+
+
+def test_put_users_me_validates_phone_and_keeps_cognito_email(monkeypatch):
+    import json
+    from users import handler as users_handler
+    from learning import payments
+
+    captured = {}
+
+    def fake_upsert(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(to_dict=lambda: {'email': kwargs['email'], 'phone': kwargs['phone']})
+
+    monkeypatch.setattr(UserRepository, 'upsert_profile', lambda self, **kw: fake_upsert(**kw))
+    ctx = {'authorizer': {'jwt': {'claims': {'sub': 'sub-1', 'email': 'real@example.invalid'}}}}
+
+    bad = users_handler.put_users_me({'requestContext': ctx, 'body': json.dumps({'phone': '848393848'})}, None)
+    assert bad['statusCode'] == 400
+    assert '10 to 15 digits' in json.loads(bad['body'])['message']
+
+    ok = users_handler.put_users_me({'requestContext': ctx, 'body': json.dumps({'phone': '+91 98765-43210', 'email': 'spoof@example.invalid'})}, None)
+    assert ok['statusCode'] == 200
+    assert captured['phone'] == '+919876543210'
+    assert captured['email'] == 'real@example.invalid'
+
+    assert payments._normalize_payintelli_phone('848393848') == '9999999999'
+    assert payments._normalize_payintelli_phone('+91 98765-43210') == '+919876543210'
+
